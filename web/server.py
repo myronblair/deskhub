@@ -481,6 +481,48 @@ class Board:
     async def page(self, request: web.Request):
         return web.FileResponse(HERE / "index.html", headers={"Cache-Control": "no-cache"})
 
+    async def tomtom_summary(self, request: web.Request):
+        """The Hub's card on the TomTom start page (phone.tomtomenterprises.com): what needs a look plus three numbers,
+        from the feeds the board already has. Same shape as every site card; read-only. Reachable only behind the TomTom
+        sign-in (nginx on core), and the browser may read it only from the start page (CORS)."""
+        def feed(kind):
+            try:
+                return json.loads(self.extra.get(kind) or "{}")
+            except ValueError:
+                return {}
+        link = "https://thehub.tomtomenterprises.com/"
+        att = []
+        nas = feed("_nas")
+        if nas.get("offline"):
+            att.append({"label": "NAS not answering", "count": 1, "note": "", "link": link})
+        elif nas:
+            bad = [r["name"] for r in nas.get("raids", []) if r.get("state") not in ("normal", "ok")]
+            bad += [d["name"] for d in nas.get("disks", []) if d.get("state") not in ("ok", "normal")]
+            full = [f'{v["name"]} {v["pct"]:.0f}%' for v in nas.get("volumes", []) if v.get("pct", 0) >= 90]
+            if not nas.get("ok", True) or bad:
+                att.append({"label": "NAS needs a look", "count": max(1, len(bad)), "note": ", ".join(bad[:3]), "link": link})
+            if full:
+                att.append({"label": "NAS volume nearly full", "count": len(full), "note": ", ".join(full), "link": link})
+        ha = feed("_ha").get("items", [])
+        for dc, label in (("moisture", "water leak"), ("door", "door open"), ("window", "window open"), ("garage_door", "door open")):
+            hit = [i["name"] for i in ha if i.get("kind") == "sensor" and i.get("dc") == dc and i.get("state") == "on"]
+            if hit:
+                att.append({"label": label, "count": len(hit), "note": ", ".join(hit[:3]), "link": link})
+        checks = feed("_checks").get("items", [])
+        down = [c["name"] for c in checks if not c.get("up")]
+        if down:
+            att.append({"label": "lab host(s) down", "count": len(down), "note": ", ".join(down[:3]), "link": link})
+        lights = [i for i in ha if i.get("kind") == "toggle"]
+        body = {"ok": True, "name": "The Hub", "link": link, "attention": att, "numbers": [
+            {"label": "lights on", "value": f'{sum(i.get("state") == "on" for i in lights)}/{len(lights)}'},
+            {"label": "lab up", "value": f'{len(checks) - len(down)}/{len(checks)}' if checks else "-"},
+            {"label": "PC", "value": "online" if self.companion is not None else "offline"},
+        ]}
+        return web.json_response(body, headers={
+            "Cache-Control": "no-store", "Vary": "Origin",
+            "Access-Control-Allow-Origin": "https://phone.tomtomenterprises.com",
+            "Access-Control-Allow-Credentials": "true"})
+
     async def health(self, request: web.Request):
         return web.json_response({"ok": True, "companion": self.companion is not None,
                                   "viewers": len(self.viewers)})
@@ -521,6 +563,7 @@ def main():
     app.on_cleanup.append(board.stop_checks)
     app.add_routes([web.get("/", board.page), web.get("/ws", board.companion_ws),
                     web.get("/view", board.viewer_ws), web.get("/healthz", board.health),
+                    web.get("/tomtom-summary", board.tomtom_summary),
                     web.get("/setup.ps1", board.setup_script),
                     # the arcade's games (static, no secrets; the page loads it before its own script)
                     web.get("/games.js", lambda r: web.FileResponse(HERE / "games.js", headers={"Cache-Control": "no-cache"}))])
