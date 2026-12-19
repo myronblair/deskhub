@@ -377,9 +377,15 @@ class Board:
 
     async def snmp_walk(self, conf_dir: str, host: str, root: str) -> str:
         env = {**os.environ, "SNMPCONFPATH": conf_dir, "MIBS": ""}
-        proc = await asyncio.create_subprocess_exec("snmpwalk", "-Oqnt", "-t", "3", "-r", "1", host, root,
+        # GETBULK (50 values a request): the Synology tree is ~1,200 values, which a plain walk fetches one round trip at
+        # a time (88 s over the 60 ms VPN to core, past the timeout); bulk takes ~5 s there and the same on the LAN
+        proc = await asyncio.create_subprocess_exec("snmpbulkwalk", "-Cr50", "-Oqnt", "-t", "3", "-r", "1", host, root,
                                                     stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL, env=env)
-        out, _ = await asyncio.wait_for(proc.communicate(), 20)
+        try:
+            out, _ = await asyncio.wait_for(proc.communicate(), 30)
+        except asyncio.TimeoutError:
+            proc.kill()
+            raise RuntimeError(f"SNMP walk of {root} timed out")
         return out.decode("utf-8", "replace")
 
     async def nas_loop(self, cfg: dict):
@@ -393,7 +399,7 @@ class Board:
                     raise RuntimeError("no SNMP answer")
                 await self.publish(nas_message(vals))
             except (OSError, RuntimeError, asyncio.TimeoutError) as e:
-                log.warning("NAS feed: %s", e)
+                log.warning("NAS feed: %s", e or type(e).__name__)
                 await self.publish({"type": "_nas", "offline": True})
             await asyncio.sleep(30)
 
