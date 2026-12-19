@@ -505,7 +505,7 @@ class Board:
                 att.append({"label": "NAS volume nearly full", "count": len(full), "note": ", ".join(full), "link": link})
         ha = feed("_ha").get("items", [])
         for dc, label in (("moisture", "water leak"), ("door", "door open"), ("window", "window open"), ("garage_door", "door open")):
-            hit = [i["name"] for i in ha if i.get("kind") == "sensor" and i.get("dc") == dc and i.get("state") == "on"]
+            hit = [re.sub(r" (Door|Window|Moisture)$", "", i["name"]) for i in ha if i.get("kind") == "sensor" and i.get("dc") == dc and i.get("state") == "on"]
             if hit:
                 att.append({"label": label, "count": len(hit), "note": ", ".join(hit[:3]), "link": link})
         checks = feed("_checks").get("items", [])
