@@ -520,7 +520,9 @@ def main():
     app.on_cleanup.append(board.stop_checks)
     app.add_routes([web.get("/", board.page), web.get("/ws", board.companion_ws),
                     web.get("/view", board.viewer_ws), web.get("/healthz", board.health),
-                    web.get("/setup.ps1", board.setup_script)])
+                    web.get("/setup.ps1", board.setup_script),
+                    # the arcade's games (static, no secrets; the page loads it before its own script)
+                    web.get("/games.js", lambda r: web.FileResponse(HERE / "games.js", headers={"Cache-Control": "no-cache"}))])
     web.run_app(app, host=os.environ.get("DESKHUB_BIND", "0.0.0.0"),
                 port=int(os.environ.get("DESKHUB_PORT", "80")), print=None)
 

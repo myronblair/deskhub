@@ -119,6 +119,7 @@ body.alerting .bn.crit{animation:pulse 2s ease-in-out infinite}@keyframes pulse{
   <section class="card hidden pc" id="c-gh"><h2>GitHub</h2><div id="gh"></div></section>
   <section class="card hidden" id="c-fc"><h2>Weather</h2><div id="fc"></div></section>
   <section class="card" id="c-tmr"><h2>Timer</h2><div id="tmr"></div></section>
+  <section class="card" id="c-arcade"><h2>Arcade</h2><div id="arcade-list"></div></section>
   <section class="card hidden" id="c-ha"><h2>Home</h2><div id="ha"></div></section>
   <section class="card hidden" id="c-nas"><h2>NAS</h2><div id="nas"></div></section>
   <section class="card hidden" id="c-doors"><h2>Door access</h2><div id="doors"></div></section>
@@ -127,6 +128,7 @@ body.alerting .bn.crit{animation:pulse 2s ease-in-out infinite}@keyframes pulse{
   <section class="card hidden" id="c-lab"><h2>Lab status</h2><div id="lab" class="lab"></div></section>
   <section class="card hidden pc" id="c-tiles"><h2>Shortcuts</h2><div id="tiles" class="tiles"></div></section>
 </div>
+<script src="/games.js"></script>
 <script>
 "use strict";
 const Q = new URLSearchParams(location.search);
@@ -528,5 +530,6 @@ function connect() {
 }
 if (!TOKEN) askCode(); else connect();
 </script>
+<script>if (typeof Arcade !== "undefined") Arcade.mount(document.getElementById("arcade-list"));</script>
 </body>
 </html>
