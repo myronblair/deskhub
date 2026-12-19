@@ -477,10 +477,27 @@ function renderHa() {
   $("c-ha").classList.toggle("wide", tg.length > 8);
   if (tg.length) out.push(h("div", {class: "hatiles"}, tg.map(i => h("button", {class: i.state === "on" ? "on" : "", disabled: !controls || i.state === "unavailable" || i.state === "unknown" || null,
     onclick: () => send({type: "ha_toggle", id: i.id})}, i.name.replace(/ (Floodlight|Lights?)$/i, ""), h("span", {class: "st"}, i.state === "on" ? "on" : i.state === "off" ? "off" : i.state)))));
-  if (se.length) out.push(h("div", {class: "hasens"}, se.map(i => {
-    const open = i.state === "on", label = i.dc === "window" || i.dc === "door" || i.dc === "garage_door" ? (open ? "Open" : "Closed") : i.state;
-    return h("div", {}, h("span", {}, i.name.replace(/ (Door|Window)$/i, "")), h("span", {class: open ? "open" : "closed"}, label));
-  })));
+  // Sensors: a temperature and a humidity from the same device share one line ("Office  82°F · 39%"); on/off
+  // sensors read as words (door Open/Closed, leak Wet/Dry, motion Motion/Clear), red when they need a look.
+  const WORDS = {door: ["Open", "Closed"], window: ["Open", "Closed"], garage_door: ["Open", "Closed"], opening: ["Open", "Closed"],
+    moisture: ["Wet", "Dry"], motion: ["Motion", "Clear"], occupancy: ["Occupied", "Clear"], smoke: ["Smoke!", "Clear"]};
+  const base = n => n.replace(/ (Temperature|Humidity)$/i, "").replace(/ Temp$/i, "").replace(/ (Door|Window|Moisture|Motion|Sensor)$/i, "").replace(/ (Door|Window|Moisture|Motion|Sensor)$/i, "").trim();
+  const climate = new Map(), plain = [];
+  for (const i of se) {
+    if (i.dc === "temperature" || i.dc === "humidity") {
+      const k = base(i.name), c = climate.get(k) || {}; c[i.dc] = i; climate.set(k, c);
+    } else plain.push(i);
+  }
+  const num = i => i && !isNaN(parseFloat(i.state)) ? Math.round(parseFloat(i.state)) + (i.unit || "") : null;
+  const rows = [];
+  for (const [k, c] of climate) rows.push(h("div", {}, h("span", {}, k),
+    h("span", {}, [num(c.temperature), num(c.humidity)].filter(Boolean).join(" · ") || "-")));
+  for (const i of plain) {
+    const w = WORDS[i.dc], on = i.state === "on";
+    const label = w ? (on ? w[0] : i.state === "off" ? w[1] : i.state) : (num(i) || i.state);
+    rows.push(h("div", {}, h("span", {}, base(i.name)), h("span", {class: w ? (on ? "open" : "closed") : ""}, label)));
+  }
+  if (rows.length) out.push(h("div", {class: "hasens"}, rows));
   put("ha", out);
 }
 function renderStatus() {

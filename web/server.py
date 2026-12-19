@@ -246,7 +246,8 @@ def ha_message(states: list, toggle: list, watch: list) -> dict:
                 continue
             attrs = x.get("attributes") or {}
             items.append({"id": eid, "kind": kind, "name": _s(attrs.get("friendly_name") or eid, 60),
-                          "state": _s(x.get("state"), 20), "dc": _s(attrs.get("device_class"), 20)})
+                          "state": _s(x.get("state"), 20), "dc": _s(attrs.get("device_class"), 20),
+                          "unit": _s(attrs.get("unit_of_measurement"), 8)})
     return {"type": "_ha", "items": items}
 
 
