@@ -495,7 +495,9 @@ function renderHa() {
   for (const i of plain) {
     const w = WORDS[i.dc], on = i.state === "on";
     const label = w ? (on ? w[0] : i.state === "off" ? w[1] : i.state) : (num(i) || i.state);
-    rows.push(h("div", {}, h("span", {}, base(i.name)), h("span", {class: w ? (on ? "open" : "closed") : ""}, label)));
+    // only the device-class word Home Assistant appends ("Shed Window Door" -> "Shed Window", "Shed Motion Motion" -> "Shed Motion")
+    const nm = i.name.replace(new RegExp(" (" + ({door: "Door", window: "Window", garage_door: "Door", moisture: "Moisture", motion: "Motion"}[i.dc] || "Sensor") + ")$", "i"), "");
+    rows.push(h("div", {}, h("span", {}, nm), h("span", {class: w ? (on ? "open" : "closed") : ""}, label)));
   }
   if (rows.length) out.push(h("div", {class: "hasens"}, rows));
   put("ha", out);
