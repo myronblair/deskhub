@@ -5,6 +5,9 @@
 host = "deskhub.local"
 # Must match "Companion token" in the firmware's menuconfig.
 token = "change-me"
+# true = connect encrypted (wss://). Use it when the hub is a web server reached over the internet,
+# for example on a laptop that travels; leave it out for a board on your own network.
+# tls = true
 
 [calendar]
 # How many days ahead to show.

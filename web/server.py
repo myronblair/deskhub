@@ -124,6 +124,8 @@ if (-not (Test-Path $cfg)) {
 [hub]
 host = "__HOST__"
 token = "__TOKEN__"
+# encrypted (wss://), so the PC also connects from outside the home network
+tls = true
 
 [calendar]
 days = 7

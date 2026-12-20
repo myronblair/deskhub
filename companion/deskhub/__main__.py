@@ -108,7 +108,9 @@ class Companion:
         self.cfg = cfg
         hub = cfg.get("hub", {})
         self.host = hub.get("host", "deskhub.local")
-        self.url = f"ws://{self.host}/ws"
+        # tls = true: an encrypted connection (wss://), for a hub reached over the internet (a laptop away from home);
+        # the board on the local network and older setups keep plain ws://
+        self.url = f"{'wss' if hub.get('tls') else 'ws'}://{self.host}/ws"
         self.on_status = None   # (connected, detail) -> None, e.g. the tray icon
         self.token = hub.get("token", "")
         self.stats = Stats()
