@@ -124,8 +124,8 @@ if (-not (Test-Path $cfg)) {
 [hub]
 host = "__HOST__"
 token = "__TOKEN__"
-# encrypted (wss://), so the PC also connects from outside the home network
-tls = true
+# encrypted (wss://) when the hub is reached over https, so the PC also connects from outside the home network
+tls = __TLS__
 
 [calendar]
 days = 7
@@ -476,8 +476,11 @@ class Board:
         """A PowerShell script that sets up the companion on a PC, with this hub's address and token."""
         if not self.ok_view(request.query.get("code", "")):
             raise web.HTTPUnauthorized(text="bad code")
+        # tls only when this hub was reached over https (directly, or through a proxy that says so): a plain-HTTP hub on
+        # the LAN has no TLS, and a companion set to wss:// would never connect to it
+        https = request.secure or request.headers.get("X-Forwarded-Proto", "").lower() == "https"
         text = (SETUP_PS1.replace("__HOST__", request.host.split(":")[0] if request.host else "")
-                .replace("__TOKEN__", self.token))
+                .replace("__TOKEN__", self.token).replace("__TLS__", "true" if https else "false"))
         return web.Response(text=text, content_type="text/plain", headers={"Cache-Control": "no-store"})
 
     async def page(self, request: web.Request):
@@ -487,6 +490,11 @@ class Board:
         """The Hub's card on the TomTom start page (phone.tomtomenterprises.com): what needs a look plus three numbers,
         from the feeds the board already has. Same shape as every site card; read-only. Reachable only behind the TomTom
         sign-in (nginx on core), and the browser may read it only from the start page (CORS)."""
+        # its own check too, for hubs that listen on the network: through the local proxy (nginx, signed in) or with the
+        # view code / token; never to anyone who can just reach the port
+        if request.remote not in ("127.0.0.1", "::1") and not self.ok_view(
+                request.query.get("code", "") or request.headers.get("X-Hub-Code", "")):
+            raise web.HTTPUnauthorized(text="sign in")
         def feed(kind):
             try:
                 return json.loads(self.extra.get(kind) or "{}")
