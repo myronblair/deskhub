@@ -17,8 +17,8 @@ header{display:flex;align-items:center;gap:20px;flex-wrap:wrap;margin-bottom:12p
 #wx b{color:var(--text);font-size:30px;font-weight:400}
 #badge{font-size:13px;padding:3px 10px;border-radius:99px;border:1px solid var(--line);color:var(--dim)}
 #badge.off{color:var(--bad);border-color:var(--bad)}
-#grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px}
+#grid{column-width:300px;column-gap:12px}
+.card{break-inside:avoid;margin:0 0 12px;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px}
 .card h2{margin:0 0 10px;font-size:13px;text-transform:uppercase;letter-spacing:.08em;color:var(--dim);font-weight:600}
 .row{display:flex;align-items:center;gap:10px;margin:7px 0}
 .row .l{width:64px;color:var(--dim);font-size:14px}
@@ -46,7 +46,7 @@ button.on{background:var(--acc);color:#04251f;border-color:var(--acc)}
 .spark{display:flex;align-items:flex-end;gap:1px;height:36px;margin-top:6px}
 .spark i{flex:1;background:var(--acc);min-height:2px;border-radius:1px}
 .spark i.x{background:var(--bad)}
-.card.wide{grid-column:span 2}
+.card.wide{grid-column:auto}
 .accts{display:flex;gap:24px;flex-wrap:wrap}.accts .acct{flex:1;min-width:240px}
 @media(max-width:700px){.card.wide{grid-column:auto}}
 .days{display:flex;align-items:flex-end;gap:6px;height:54px;margin-top:10px}
