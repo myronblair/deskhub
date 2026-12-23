@@ -570,7 +570,11 @@ function doorbell(f) {
       var b = document.createElement("div"); b.className = "rs"; b.textContent = "Someone is at the door";
       var c = document.createElement("div"); c.className = "rt"; c.textContent = new Date().toLocaleTimeString([], {hour: "numeric", minute: "2-digit"});
       var img = document.createElement("img"), n = 0;
-      var snap = function () { img.src = "/ring-snap?id=" + encodeURIComponent(r.id) + "&code=" + encodeURIComponent(TOKEN || "") + "&t=" + Date.now(); };
+      var snap = function () {
+        fetch("/ring-snap?id=" + encodeURIComponent(r.id) + "&t=" + Date.now(), {headers: {"X-Hub-Code": TOKEN || ""}, cache: "no-store"})
+          .then(function (x) { if (!x.ok) throw new Error("none"); return x.blob(); })
+          .then(function (bl) { img.src = URL.createObjectURL(bl); }).catch(function () { img.style.display = "none"; });
+      };
       img.onerror = function () { img.style.display = "none"; };
       img.onload = function () { img.style.display = "block"; };
       var vid = document.createElement("video"); vid.muted = true; vid.autoplay = true; vid.setAttribute("playsinline", "");
@@ -588,7 +592,7 @@ function doorbell(f) {
             pc.onicegatheringstatechange = function () { if (pc.iceGatheringState === "complete") { clearTimeout(t); ok(); } };
           });
         }).then(function () {
-          return fetch("/ring-live?code=" + encodeURIComponent(TOKEN || ""), {method: "POST", headers: {"Content-Type": "application/json"},
+          return fetch("/ring-live", {method: "POST", headers: {"Content-Type": "application/json", "X-Hub-Code": TOKEN || ""},
             body: JSON.stringify({id: r.id, offer: pc.localDescription.sdp})});
         }).then(function (x) { if (!x.ok) throw new Error("no live"); return x.json(); })
           .then(function (j) { return pc.setRemoteDescription({type: "answer", sdp: j.answer}); })
