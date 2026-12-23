@@ -54,7 +54,7 @@ button.on{background:var(--acc);color:#04251f;border-color:var(--acc)}
 #alert{display:none;margin-bottom:12px;padding:14px 16px;border-radius:14px;background:#3a2a0d;border:1px solid var(--warn)}
 #alert b{color:var(--warn)}
 #alert .ctl{margin-top:8px}
-#ring{position:fixed;inset:0;z-index:120;background:#0b3d2e;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;color:#fff}#ring .rn{font-size:9vmin;font-weight:700}#ring .rs{font-size:5vmin;margin-top:2vmin}#ring .rt{font-size:4vmin;margin-top:2vmin;opacity:.7}
+#ring{position:fixed;inset:0;z-index:120;background:#0b3d2e;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;color:#fff}#ring img{max-width:80vw;max-height:55vh;border-radius:12px;margin-bottom:3vmin;display:none}#ring .rn{font-size:9vmin;font-weight:700}#ring .rs{font-size:5vmin;margin-top:2vmin}#ring .rt{font-size:4vmin;margin-top:2vmin;opacity:.7}
 #saver{position:fixed;inset:0;background:#000;z-index:99;display:none;overflow:hidden}#saver.on{display:block}#saver div{position:absolute;color:#3a4252;font:200 15vmin/1 system-ui,sans-serif;white-space:nowrap}
 .hidden{display:none!important}
 body.stale .pc{opacity:.35}
@@ -569,7 +569,12 @@ function doorbell(f) {
       var a = document.createElement("div"); a.className = "rn"; a.textContent = r.name;
       var b = document.createElement("div"); b.className = "rs"; b.textContent = "Someone is at the door";
       var c = document.createElement("div"); c.className = "rt"; c.textContent = new Date().toLocaleTimeString([], {hour: "numeric", minute: "2-digit"});
-      box.append(a, b, c); box.className = "";
+      var img = document.createElement("img"), n = 0;
+      var snap = function () { img.src = "/ring-snap?id=" + encodeURIComponent(r.id) + "&code=" + encodeURIComponent(TOKEN || "") + "&t=" + Date.now(); };
+      img.onerror = function () { img.style.display = "none"; };
+      img.onload = function () { img.style.display = "block"; };
+      snap(); [3000, 8000, 15000].forEach(function (ms) { setTimeout(function () { if (box.className === "") snap(); }, ms); });
+      box.append(img, a, b, c); box.className = "";
       if (window.hubWake) window.hubWake();
       clearTimeout(window.ringT); window.ringT = setTimeout(function () { box.className = "hidden"; }, 30000);
     }

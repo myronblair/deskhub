@@ -490,6 +490,29 @@ class Board:
     async def page(self, request: web.Request):
         return web.FileResponse(HERE / "index.html", headers={"Cache-Control": "no-cache"})
 
+    async def ring_snap(self, request: web.Request):
+        """A doorbell's current picture from Home Assistant, for the doorbell notice. ?id=event.front_door_ding gives
+        camera.front_door_live_view. Same access rule as the summary: the local proxy (nginx, signed in) or the view code."""
+        if request.remote not in ("127.0.0.1", "::1") and not self.ok_view(
+                request.query.get("code", "") or request.headers.get("X-Hub-Code", "")):
+            return web.Response(status=403, text="forbidden")
+        m = re.fullmatch(r"event\.([a-z0-9_]+)_ding", request.query.get("id", ""))
+        cfg = self.feeds.get("ha") or {}
+        if not m or not cfg.get("url"):
+            return web.Response(status=404, text="not found")
+        cam = f"camera.{m.group(1)}_live_view"
+        try:
+            async with self.ha_sess.get(cfg["url"].rstrip("/") + "/api/camera_proxy/" + cam, headers=self.ha_headers) as r:
+                if r.status != 200:
+                    return web.Response(status=404, text="no picture")
+                body = await r.read()
+                ctype = r.headers.get("Content-Type", "image/jpeg")
+        except (aiohttp.ClientError, asyncio.TimeoutError, AttributeError):
+            return web.Response(status=502, text="Home Assistant not answering")
+        if not ctype.startswith("image/") or len(body) > 5_000_000:
+            return web.Response(status=502, text="bad picture")
+        return web.Response(body=body, content_type=ctype, headers={"Cache-Control": "no-store"})
+
     async def tomtom_summary(self, request: web.Request):
         """The Hub's card on the TomTom start page (phone.tomtomenterprises.com): what needs a look plus three numbers,
         from the feeds the board already has. Same shape as every site card; read-only. Reachable only behind the TomTom
@@ -577,7 +600,7 @@ def main():
     app.on_cleanup.append(board.stop_checks)
     app.add_routes([web.get("/", board.page), web.get("/ws", board.companion_ws),
                     web.get("/view", board.viewer_ws), web.get("/healthz", board.health),
-                    web.get("/tomtom-summary", board.tomtom_summary),
+                    web.get("/tomtom-summary", board.tomtom_summary), web.get("/ring-snap", board.ring_snap),
                     web.get("/setup.ps1", board.setup_script),
                     # the arcade's games (static, no secrets; the page loads it before its own script)
                     web.get("/games.js", lambda r: web.FileResponse(HERE / "games.js", headers={"Cache-Control": "no-cache"}))])
