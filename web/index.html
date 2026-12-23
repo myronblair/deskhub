@@ -560,13 +560,44 @@ if (!TOKEN) askCode(); else connect();
 (function () {
   var IDLE = 10 * 60 * 1000, last = Date.now(), el = document.getElementById("saver"), c = document.getElementById("sclock");
   function night() { var h = new Date().getHours(); return h >= 22 || h < 6; }
-  function wake() { last = Date.now(); el.className = ""; }
+  function wake() { last = Date.now(); el.className = ""; stopCam(); }
+  /* Camera wake: only while the saver is on, the front camera is read at 64x48 about twice a second; a big enough
+     change between frames (someone walking past) wakes the screen. Pictures stay in this page, nothing is sent or saved. */
+  var vid = null, stream = null, cv = document.createElement("canvas"), prev = null, camTimer = 0, camBusy = false;
+  cv.width = 64; cv.height = 48;
+  function stopCam() {
+    clearInterval(camTimer); camTimer = 0; prev = null;
+    if (stream) { stream.getTracks().forEach(function (t) { t.stop(); }); stream = null; }
+    if (vid) { vid.srcObject = null; vid = null; }
+  }
+  function startCam() {
+    if (camBusy || stream || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
+    camBusy = true;
+    navigator.mediaDevices.getUserMedia({video: {width: 160, height: 120}, audio: false}).then(function (st) {
+      camBusy = false;
+      if (el.className !== "on") { st.getTracks().forEach(function (t) { t.stop(); }); return; }
+      stream = st; vid = document.createElement("video"); vid.muted = true; vid.srcObject = st; vid.play();
+      var started = Date.now(), ctx = cv.getContext("2d");
+      camTimer = setInterval(function () {
+        if (!vid || vid.readyState < 2) return;
+        ctx.drawImage(vid, 0, 0, 64, 48);
+        var px = ctx.getImageData(0, 0, 64, 48).data, g = new Uint8Array(64 * 48), i;
+        for (i = 0; i < g.length; i++) g[i] = (px[i * 4] + px[i * 4 + 1] + px[i * 4 + 2]) / 3;
+        if (prev && Date.now() - started > 3000) {
+          var n = 0; for (i = 0; i < g.length; i++) if (Math.abs(g[i] - prev[i]) > 25) n++;
+          if (n > g.length * 0.04) { wake(); return; }
+        }
+        prev = g;
+      }, 500);
+    }, function () { camBusy = false; });
+  }
   ["touchstart", "mousedown", "keydown", "pointerdown"].forEach(function (e) { window.addEventListener(e, wake, true); });
   setInterval(function () {
     var a = document.getElementById("alert");
     if (a && a.textContent.trim()) last = Date.now();
     if (!night()) { el.className = ""; return; }
     if (Date.now() - last < IDLE) return;
+    if (el.className !== "on") startCam();
     el.className = "on";
     var d = new Date(), m = d.getMinutes();
     c.textContent = ((d.getHours() % 12) || 12) + ":" + (m < 10 ? "0" : "") + m;
