@@ -54,7 +54,7 @@ button.on{background:var(--acc);color:#04251f;border-color:var(--acc)}
 #alert{display:none;margin-bottom:12px;padding:14px 16px;border-radius:14px;background:#3a2a0d;border:1px solid var(--warn)}
 #alert b{color:var(--warn)}
 #alert .ctl{margin-top:8px}
-#ring{position:fixed;inset:0;z-index:120;background:#0b3d2e;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;color:#fff}#ring img{max-width:80vw;max-height:55vh;border-radius:12px;margin-bottom:3vmin;display:none}#ring .rn{font-size:9vmin;font-weight:700}#ring .rs{font-size:5vmin;margin-top:2vmin}#ring .rt{font-size:4vmin;margin-top:2vmin;opacity:.7}
+#ring{position:fixed;inset:0;z-index:120;background:#0b3d2e;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;color:#fff}#ring video{max-width:80vw;max-height:55vh;border-radius:12px;margin-bottom:3vmin;display:none}#ring img{max-width:80vw;max-height:55vh;border-radius:12px;margin-bottom:3vmin;display:none}#ring .rn{font-size:9vmin;font-weight:700}#ring .rs{font-size:5vmin;margin-top:2vmin}#ring .rt{font-size:4vmin;margin-top:2vmin;opacity:.7}
 #saver{position:fixed;inset:0;background:#000;z-index:99;display:none;overflow:hidden}#saver.on{display:block}#saver div{position:absolute;color:#3a4252;font:200 15vmin/1 system-ui,sans-serif;white-space:nowrap}
 .hidden{display:none!important}
 body.stale .pc{opacity:.35}
@@ -573,15 +573,43 @@ function doorbell(f) {
       var snap = function () { img.src = "/ring-snap?id=" + encodeURIComponent(r.id) + "&code=" + encodeURIComponent(TOKEN || "") + "&t=" + Date.now(); };
       img.onerror = function () { img.style.display = "none"; };
       img.onload = function () { img.style.display = "block"; };
-      snap(); [3000, 8000, 15000].forEach(function (ms) { setTimeout(function () { if (box.className === "") snap(); }, ms); });
-      box.append(img, a, b, c); box.className = "";
+      var vid = document.createElement("video"); vid.muted = true; vid.autoplay = true; vid.setAttribute("playsinline", "");
+      var live = false;
+      try {
+        var pc = new RTCPeerConnection({iceServers: [{urls: "stun:stun.l.google.com:19302"}]});
+        window.ringPc && window.ringPc.close(); window.ringPc = pc;
+        pc.createDataChannel("dataSendChannel");
+        pc.addTransceiver("audio", {direction: "recvonly"}); pc.addTransceiver("video", {direction: "recvonly"});
+        pc.ontrack = function (e) { if (e.track.kind === "video") { vid.srcObject = e.streams[0] || new MediaStream([e.track]); live = true; vid.style.display = "block"; img.style.display = "none"; vid.play(); } };
+        pc.createOffer().then(function (o) { return pc.setLocalDescription(o); }).then(function () {
+          return new Promise(function (ok) {
+            if (pc.iceGatheringState === "complete") return ok();
+            var t = setTimeout(ok, 2500);
+            pc.onicegatheringstatechange = function () { if (pc.iceGatheringState === "complete") { clearTimeout(t); ok(); } };
+          });
+        }).then(function () {
+          return fetch("/ring-live?code=" + encodeURIComponent(TOKEN || ""), {method: "POST", headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({id: r.id, offer: pc.localDescription.sdp})});
+        }).then(function (x) { if (!x.ok) throw new Error("no live"); return x.json(); })
+          .then(function (j) { return pc.setRemoteDescription({type: "answer", sdp: j.answer}); })
+          .catch(function () { try { pc.close(); } catch (e) {} });
+      } catch (e) {}
+      snap(); [3000, 8000, 15000].forEach(function (ms) { setTimeout(function () { if (box.className === "" && !live) snap(); }, ms); });
+      box.append(vid, img, a, b, c); box.className = "";
       if (window.hubWake) window.hubWake();
-      clearTimeout(window.ringT); window.ringT = setTimeout(function () { box.className = "hidden"; }, 30000);
+      clearTimeout(window.ringT); window.ringT = setTimeout(function () { box.className = "hidden"; if (window.ringPc) { try { window.ringPc.close(); } catch (e) {} } }, 30000);
     }
   });
   RING_SEEN = now;
 }
-document.getElementById("ring").addEventListener("click", function () { this.className = "hidden"; });
+/* Test without pressing the bell: open the Hub with ?testring=front_door (or back_door); it shows the same notice once. */
+function ringTest(name) {
+  var keep = RING_SEEN; RING_SEEN = {};
+  doorbell({rings: [{id: "event." + name + "_ding", name: name.replace(/_/g, " ").replace(/\b\w/g, function (c) { return c.toUpperCase(); }), state: "test"}]});
+  RING_SEEN = keep;
+}
+(function () { var t = new URLSearchParams(location.search).get("testring"); if (t && /^[a-z0-9_]+$/.test(t)) setTimeout(function () { ringTest(t); }, 4000); })();
+document.getElementById("ring").addEventListener("click", function () { this.className = "hidden"; if (window.ringPc) { try { window.ringPc.close(); } catch (e) {} } });
 </script>
 <div id="saver"><div id="sclock"></div></div>
 <script>

@@ -513,6 +513,70 @@ class Board:
             return web.Response(status=502, text="bad picture")
         return web.Response(body=body, content_type=ctype, headers={"Cache-Control": "no-store"})
 
+    async def ring_live(self, request: web.Request):
+        """Live view of a doorbell for the doorbell notice: the page posts its WebRTC offer, Home Assistant (camera/webrtc/offer
+        over its websocket) gets the doorbell to answer, and the answer goes back. The HA websocket stays open for the length
+        of the notice, because Home Assistant ends the session when it closes. Same access rule as the picture."""
+        if request.remote not in ("127.0.0.1", "::1") and not self.ok_view(
+                request.query.get("code", "") or request.headers.get("X-Hub-Code", "")):
+            return web.Response(status=403, text="forbidden")
+        try:
+            body = await request.json()
+        except ValueError:
+            return web.Response(status=400, text="bad request")
+        m = re.fullmatch(r"event\.([a-z0-9_]+)_ding", str(body.get("id", "")))
+        offer = body.get("offer")
+        cfg = self.feeds.get("ha") or {}
+        if not m or not isinstance(offer, str) or not 20 < len(offer) < 40000 or not cfg.get("url"):
+            return web.Response(status=400, text="bad request")
+        cam = f"camera.{m.group(1)}_live_view"
+        url = cfg["url"].rstrip("/").replace("https://", "wss://", 1).replace("http://", "ws://", 1) + "/api/websocket"
+        sess = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=None))
+        ws = None
+        try:
+            ws = await sess.ws_connect(url, heartbeat=20)
+            await ws.receive_json(timeout=10)                                   # auth_required
+            await ws.send_json({"type": "auth", "access_token": str(cfg.get("token", ""))})
+            if (await ws.receive_json(timeout=10)).get("type") != "auth_ok":
+                raise ValueError("auth")
+            await ws.send_json({"id": 1, "type": "camera/webrtc/offer", "entity_id": cam, "offer": offer})
+            answer = None
+            end = asyncio.get_event_loop().time() + 25
+            while answer is None:
+                left = end - asyncio.get_event_loop().time()
+                if left <= 0:
+                    raise asyncio.TimeoutError()
+                msg = await ws.receive_json(timeout=left)
+                if msg.get("id") != 1:
+                    continue
+                if msg.get("type") == "result" and not msg.get("success"):
+                    raise ValueError("refused")
+                ev = msg.get("event") or {}
+                if ev.get("type") == "answer":
+                    answer = ev.get("answer")
+                elif ev.get("type") == "error":
+                    raise ValueError("doorbell error")
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, TypeError, OSError) as e:
+            log.warning("ring live: %s", e)
+            if ws is not None:
+                await ws.close()
+            await sess.close()
+            return web.Response(status=502, text="no live view")
+
+        async def keep():
+            try:
+                end = asyncio.get_event_loop().time() + 60
+                while (left := end - asyncio.get_event_loop().time()) > 0:
+                    await ws.receive(timeout=left)          # drains Home Assistant's candidate events
+            except (asyncio.TimeoutError, aiohttp.ClientError, ValueError):
+                pass
+            finally:
+                await ws.close()
+                await sess.close()
+        log.info("ring live: %s answered", cam)
+        asyncio.create_task(keep())
+        return web.json_response({"answer": answer}, headers={"Cache-Control": "no-store"})
+
     async def tomtom_summary(self, request: web.Request):
         """The Hub's card on the TomTom start page (phone.tomtomenterprises.com): what needs a look plus three numbers,
         from the feeds the board already has. Same shape as every site card; read-only. Reachable only behind the TomTom
@@ -600,7 +664,7 @@ def main():
     app.on_cleanup.append(board.stop_checks)
     app.add_routes([web.get("/", board.page), web.get("/ws", board.companion_ws),
                     web.get("/view", board.viewer_ws), web.get("/healthz", board.health),
-                    web.get("/tomtom-summary", board.tomtom_summary), web.get("/ring-snap", board.ring_snap),
+                    web.get("/tomtom-summary", board.tomtom_summary), web.get("/ring-snap", board.ring_snap), web.post("/ring-live", board.ring_live),
                     web.get("/setup.ps1", board.setup_script),
                     # the arcade's games (static, no secrets; the page loads it before its own script)
                     web.get("/games.js", lambda r: web.FileResponse(HERE / "games.js", headers={"Cache-Control": "no-cache"}))])
