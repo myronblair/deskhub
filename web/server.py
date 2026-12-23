@@ -250,7 +250,11 @@ def ha_message(states: list, toggle: list, watch: list) -> dict:
             items.append({"id": eid, "kind": kind, "name": _s(attrs.get("friendly_name") or eid, 60),
                           "state": _s(x.get("state"), 20), "dc": _s(attrs.get("device_class"), 20),
                           "unit": _s(attrs.get("unit_of_measurement"), 8)})
-    return {"type": "_ha", "items": items}
+    # Doorbells: every Home Assistant event entity named *_ding (Front Door Ding, Back Door Ding ...). Its state is the time of
+    # the last press, so the page pops up when it changes.
+    rings = [{"id": e, "name": _s(re.sub(r" Ding$", "", (x.get("attributes") or {}).get("friendly_name") or e), 40), "state": _s(x.get("state"), 40)}
+             for e, x in by_id.items() if isinstance(e, str) and e.startswith("event.") and e.endswith("_ding")]
+    return {"type": "_ha", "items": items, "rings": rings}
 
 
 class Board:

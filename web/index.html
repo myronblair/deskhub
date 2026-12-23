@@ -54,6 +54,7 @@ button.on{background:var(--acc);color:#04251f;border-color:var(--acc)}
 #alert{display:none;margin-bottom:12px;padding:14px 16px;border-radius:14px;background:#3a2a0d;border:1px solid var(--warn)}
 #alert b{color:var(--warn)}
 #alert .ctl{margin-top:8px}
+#ring{position:fixed;inset:0;z-index:120;background:#0b3d2e;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;color:#fff}#ring .rn{font-size:9vmin;font-weight:700}#ring .rs{font-size:5vmin;margin-top:2vmin}#ring .rt{font-size:4vmin;margin-top:2vmin;opacity:.7}
 #saver{position:fixed;inset:0;background:#000;z-index:99;display:none;overflow:hidden}#saver.on{display:block}#saver div{position:absolute;color:#3a4252;font:200 15vmin/1 system-ui,sans-serif;white-space:nowrap}
 .hidden{display:none!important}
 body.stale .pc{opacity:.35}
@@ -472,6 +473,7 @@ function renderBanner() {
 setInterval(renderBanner, 30000);
 function renderHa() {
   const f = S._ha;
+  doorbell(f);
   if (!f) return show("c-ha", false);
   show("c-ha", true);
   if (f.offline) return put("ha", h("div", {class: "sm", style: "color:var(--bad)"}, "Home Assistant not answering"));
@@ -553,6 +555,29 @@ function connect() {
 if (!TOKEN) askCode(); else connect();
 </script>
 <script>if (typeof Arcade !== "undefined") Arcade.mount(document.getElementById("arcade-list"));</script>
+<div id="ring" class="hidden"></div>
+<script>
+/* Doorbell: when a Front Door / Back Door Ding event changes, a full-screen notice shows for 30 seconds (touch to close) and wakes the saver. */
+var RING_SEEN = null;
+function doorbell(f) {
+  if (!f || !f.rings) return;
+  var box = document.getElementById("ring"), now = {};
+  f.rings.forEach(function (r) { now[r.id] = r.state; });
+  if (RING_SEEN) f.rings.forEach(function (r) {
+    if (RING_SEEN[r.id] !== r.state && r.state && r.state !== "unknown" && r.state !== "unavailable") {
+      box.replaceChildren();
+      var a = document.createElement("div"); a.className = "rn"; a.textContent = r.name;
+      var b = document.createElement("div"); b.className = "rs"; b.textContent = "Someone is at the door";
+      var c = document.createElement("div"); c.className = "rt"; c.textContent = new Date().toLocaleTimeString([], {hour: "numeric", minute: "2-digit"});
+      box.append(a, b, c); box.className = "";
+      if (window.hubWake) window.hubWake();
+      clearTimeout(window.ringT); window.ringT = setTimeout(function () { box.className = "hidden"; }, 30000);
+    }
+  });
+  RING_SEEN = now;
+}
+document.getElementById("ring").addEventListener("click", function () { this.className = "hidden"; });
+</script>
 <div id="saver"><div id="sclock"></div></div>
 <script>
 /* Night screen saver: after 10 minutes without a touch between 22:00 and 06:00 the screen goes black with a dim clock
@@ -561,6 +586,7 @@ if (!TOKEN) askCode(); else connect();
   var IDLE = 10 * 60 * 1000, last = Date.now(), el = document.getElementById("saver"), c = document.getElementById("sclock");
   function night() { var h = new Date().getHours(); return h >= 22 || h < 6; }
   function wake() { last = Date.now(); el.className = ""; stopCam(); }
+  window.hubWake = wake;
   /* Camera wake: only while the saver is on, the front camera is read at 64x48 about twice a second; a big enough
      change between frames (someone walking past) wakes the screen. Pictures stay in this page, nothing is sent or saved. */
   var vid = null, stream = null, cv = document.createElement("canvas"), prev = null, camTimer = 0, camBusy = false;
