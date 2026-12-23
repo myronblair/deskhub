@@ -54,6 +54,7 @@ button.on{background:var(--acc);color:#04251f;border-color:var(--acc)}
 #alert{display:none;margin-bottom:12px;padding:14px 16px;border-radius:14px;background:#3a2a0d;border:1px solid var(--warn)}
 #alert b{color:var(--warn)}
 #alert .ctl{margin-top:8px}
+#saver{position:fixed;inset:0;background:#000;z-index:99;display:none;overflow:hidden}#saver.on{display:block}#saver div{position:absolute;color:#3a4252;font:200 15vmin/1 system-ui,sans-serif;white-space:nowrap}
 .hidden{display:none!important}
 body.stale .pc{opacity:.35}
 body.night{filter:brightness(.4)}
@@ -552,5 +553,26 @@ function connect() {
 if (!TOKEN) askCode(); else connect();
 </script>
 <script>if (typeof Arcade !== "undefined") Arcade.mount(document.getElementById("arcade-list"));</script>
+<div id="saver"><div id="sclock"></div></div>
+<script>
+/* Night screen saver: after 10 minutes without a touch between 22:00 and 06:00 the screen goes black with a dim clock
+   that drifts so nothing burns in. A touch or key wakes it; an alert wakes it too. */
+(function () {
+  var IDLE = 10 * 60 * 1000, last = Date.now(), el = document.getElementById("saver"), c = document.getElementById("sclock");
+  function night() { var h = new Date().getHours(); return h >= 22 || h < 6; }
+  function wake() { last = Date.now(); el.className = ""; }
+  ["touchstart", "mousedown", "keydown", "pointerdown"].forEach(function (e) { window.addEventListener(e, wake, true); });
+  setInterval(function () {
+    var a = document.getElementById("alert");
+    if (a && a.textContent.trim()) last = Date.now();
+    if (!night()) { el.className = ""; return; }
+    if (Date.now() - last < IDLE) return;
+    el.className = "on";
+    var d = new Date(), m = d.getMinutes();
+    c.textContent = ((d.getHours() % 12) || 12) + ":" + (m < 10 ? "0" : "") + m;
+    c.style.left = (3 + (d.getMinutes() * 37 % 45)) + "vw"; c.style.top = (5 + (d.getMinutes() * 53 % 60)) + "vh";
+  }, 5000);
+})();
+</script>
 </body>
 </html>
