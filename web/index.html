@@ -520,7 +520,7 @@ const RENDER = {ai: renderAi, claude: renderAi, stats: renderStats, media: rende
 function renderAll() { renderAi(); renderStats(); renderMedia(); renderEvents(); renderPrinters(); renderSteam(); renderNet(); renderTiles(); renderAlert(); renderGh(); renderLab(); renderHa(); renderNas(); renderDoors(); renderCalls(); renderJarvis(); renderStatus(); renderBanner(); }
 
 // ---- connection --------------------------------------------------------------
-let opened = false, fails = 0;
+let opened = false;
 function askCode(msg) {
   show("login", true); show("grid", false); show("c-ha", false); $("lmsg").textContent = msg || "Enter the code";
   $("badge").textContent = "locked"; $("lcode").focus();
@@ -528,17 +528,29 @@ function askCode(msg) {
 $("lform").onsubmit = e => {
   e.preventDefault();
   const v = $("lcode").value.trim(); if (!v) return;
-  TOKEN = v; store("deskhub-code", v); $("lcode").value = ""; fails = 0;
+  TOKEN = v; store("deskhub-code", v); $("lcode").value = "";
   show("login", false); show("grid", true); connect();
 };
+async function codeRejected() {
+  const stop = new AbortController(), t = setTimeout(() => stop.abort(), 8000);
+  try {
+    const r = await fetch("/view?token=" + encodeURIComponent(TOKEN), {cache: "no-store", signal: stop.signal});
+    return r.status === 401 && (await r.text()).trim() === "bad token";
+  } catch (e) { return false; } finally { clearTimeout(t); }
+}
 function connect() {
   opened = false;
   ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/view?token=" + encodeURIComponent(TOKEN));
-  ws.onopen = () => { opened = true; fails = 0; delay = 1000; renderStatus(); };
+  ws.onopen = () => { opened = true; delay = 1000; renderStatus(); };
   ws.onclose = () => {
     renderStatus();
-    if (!opened && ++fails >= 3) { store("deskhub-code", null); TOKEN = ""; return askCode("That code didn't work. Try again."); }
-    setTimeout(connect, delay); delay = Math.min(delay * 2, 15000);
+    const again = () => { setTimeout(connect, delay); delay = Math.min(delay * 2, 15000); };
+    if (opened) return again();
+    // Forget the code only when the server says it is wrong. A server that restarts or can't be reached keeps it.
+    codeRejected().then(bad => {
+      if (!bad) return again();
+      store("deskhub-code", null); TOKEN = ""; askCode("That code didn't work. Try again.");
+    });
   };
   ws.onmessage = ev => {
     let m; try { m = JSON.parse(ev.data); } catch (e) { return; }

@@ -22,7 +22,7 @@ Restart the companion. The page shows "PC connected". (The companion talks to on
 
 ## Open the page
 
-Go to `http://SERVER-IP/` and type the short page code (`DESKHUB_PIN` in `/etc/deskhub-web.env`, printed by the installer). The page remembers it on that device, so you only type it once.
+Go to `http://SERVER-IP/` and type the short page code (`DESKHUB_PIN` in `/etc/deskhub-web.env`, printed by the installer). The page remembers it on that device, so you only type it once. It only forgets a code the server says is wrong; a restart or an outage keeps it.
 
 For weather, set `DESKHUB_LAT`, `DESKHUB_LON` and optionally `DESKHUB_UNIT=c` in the same file, then `sudo systemctl restart deskhub-web`.
 
