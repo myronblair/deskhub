@@ -83,6 +83,6 @@ Add an `ha` entry to `/etc/deskhub-feeds.json`. The Hub polls Home Assistant eve
            "toggle": ["light.porch", "switch.desk_lamp"],
            "watch": ["binary_sensor.shed_door"]}
 
-- `toggle`: entities with a button. Only `light`, `switch`, `fan` and `input_boolean` can ever be toggled, whatever the list says, so a lock, cover or alarm entity is refused. The server also refuses anything not on this list.
-- `watch`: entities shown as read-only status (open or closed for door sensors).
+- `toggle`: entities with a button, shown in a full-width section at the top of the page, in as many rows as they need. Only `light`, `switch`, `fan` and `input_boolean` can ever be toggled, whatever the list says, so a lock, cover or alarm entity is refused. The server also refuses anything not on this list.
+- `watch`: entities shown in the Home sensors card below as read-only status (open or closed for door sensors).
 - Create the token in Home Assistant under your profile, Security, Long-lived access tokens, and name it "The Hub" so you can revoke it. A Home Assistant token is not limited to the entities listed here; the limit is enforced by The Hub, so keep the token on the server only.

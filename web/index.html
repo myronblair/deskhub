@@ -74,10 +74,10 @@ body.night{filter:brightness(.4)}
 .feed .s.ok{background:#0f3a2d;color:var(--ok)}.feed .s.bad{background:#4a1b1b;color:var(--bad)}.feed .s.warn{background:#4a3a14;color:var(--warn)}
 .nasd{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}.nasd span{font-size:12px;padding:2px 8px;border-radius:8px;background:#1d2736;color:var(--dim)}
 .nasd span.warn{color:var(--warn)}.nasd span.bad{color:var(--bad)}
-.hatiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px}
+.hatiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(124px,1fr));gap:8px}
 .hatiles button{padding:14px 8px;font-size:14px;line-height:1.2}
 .hatiles button .st{display:block;font-size:11px;opacity:.7;margin-top:2px}
-.hasens{margin-top:12px}.hasens>div{display:flex;justify-content:space-between;gap:8px;margin:5px 0;font-size:14px}
+.hasens>div{display:flex;justify-content:space-between;gap:8px;margin:5px 0;font-size:14px}
 .hasens .open{color:var(--warn)}.hasens .closed{color:var(--ok)}
 #banner{display:none;margin-bottom:12px}
 .bn{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 14px;border-radius:12px;margin-bottom:6px;border:1px solid}
@@ -112,6 +112,7 @@ body.alerting .bn.crit{animation:pulse 2s ease-in-out infinite}@keyframes pulse{
   <form id="lform" style="display:flex;gap:8px"><input id="lcode" type="password" autocomplete="off" inputmode="text" style="flex:1;font:inherit;padding:10px;border-radius:10px;border:1px solid var(--line);background:#0b111b;color:var(--text)"><button>Open</button></form>
 </div>
 <div id="alert"></div>
+<section class="card hidden" id="c-ha"><h2>Home</h2><div id="ha"></div></section>
 <div id="grid">
   <section class="card hidden pc" id="c-ai"><h2>Claude Code</h2><div id="ai"></div></section>
   <section class="card hidden pc" id="c-stats"><h2>PC</h2><div id="stats"></div></section>
@@ -124,7 +125,7 @@ body.alerting .bn.crit{animation:pulse 2s ease-in-out infinite}@keyframes pulse{
   <section class="card hidden" id="c-fc"><h2>Weather</h2><div id="fc"></div></section>
   <section class="card" id="c-tmr"><h2>Timer</h2><div id="tmr"></div></section>
   <section class="card" id="c-arcade"><h2>Arcade</h2><div id="arcade-list"></div></section>
-  <section class="card hidden" id="c-ha"><h2>Home</h2><div id="ha"></div></section>
+  <section class="card hidden" id="c-hasens"><h2>Home sensors</h2><div id="hasens"></div></section>
   <section class="card hidden" id="c-nas"><h2>NAS</h2><div id="nas"></div></section>
   <section class="card hidden" id="c-doors"><h2>Door access</h2><div id="doors"></div></section>
   <section class="card hidden" id="c-calls"><h2>Phone calls</h2><div id="calls"></div></section>
@@ -474,13 +475,14 @@ setInterval(renderBanner, 30000);
 function renderHa() {
   const f = S._ha;
   doorbell(f);
-  if (!f) return show("c-ha", false);
-  show("c-ha", true);
+  // The buttons fill a full-width section above the other cards, in as many rows as they need; the sensors get a card below.
+  show("c-ha", !!f);
+  if (!f || f.offline) show("c-hasens", false);
+  if (!f) return;
   if (f.offline) return put("ha", h("div", {class: "sm", style: "color:var(--bad)"}, "Home Assistant not answering"));
   const tg = f.items.filter(i => i.kind === "toggle"), se = f.items.filter(i => i.kind === "sensor");
-  const out = [];
-  $("c-ha").classList.toggle("wide", tg.length > 8);
-  if (tg.length) out.push(h("div", {class: "hatiles"}, tg.map(i => h("button", {class: i.state === "on" ? "on" : "", disabled: !controls || i.state === "unavailable" || i.state === "unknown" || null,
+  show("c-ha", tg.length > 0);
+  put("ha", h("div", {class: "hatiles"}, tg.map(i => h("button", {class: i.state === "on" ? "on" : "", disabled: !controls || i.state === "unavailable" || i.state === "unknown" || null,
     onclick: () => send({type: "ha_toggle", id: i.id})}, i.name.replace(/ (Floodlight|Lights?)$/i, ""), h("span", {class: "st"}, i.state === "on" ? "on" : i.state === "off" ? "off" : i.state)))));
   // Sensors: a temperature and a humidity from the same device share one line ("Office  82°F · 39%"); on/off
   // sensors read as words (door Open/Closed, leak Wet/Dry, motion Motion/Clear), red when they need a look.
@@ -504,8 +506,8 @@ function renderHa() {
     const nm = i.name.replace(new RegExp(" (" + ({door: "Door", window: "Window", garage_door: "Door", moisture: "Moisture", motion: "Motion"}[i.dc] || "Sensor") + ")$", "i"), "");
     rows.push(h("div", {}, h("span", {}, nm), h("span", {class: w ? (on ? "open" : "closed") : ""}, label)));
   }
-  if (rows.length) out.push(h("div", {class: "hasens"}, rows));
-  put("ha", out);
+  show("c-hasens", rows.length > 0);
+  put("hasens", h("div", {class: "hasens"}, rows));
 }
 function renderStatus() {
   const b = $("badge");
@@ -520,7 +522,7 @@ function renderAll() { renderAi(); renderStats(); renderMedia(); renderEvents();
 // ---- connection --------------------------------------------------------------
 let opened = false, fails = 0;
 function askCode(msg) {
-  show("login", true); show("grid", false); $("lmsg").textContent = msg || "Enter the code";
+  show("login", true); show("grid", false); show("c-ha", false); $("lmsg").textContent = msg || "Enter the code";
   $("badge").textContent = "locked"; $("lcode").focus();
 }
 $("lform").onsubmit = e => {
