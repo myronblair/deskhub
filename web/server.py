@@ -53,6 +53,7 @@ FROM_PAGE = {"media", "speedtest", "steam_launch", "shortcut", "alert_action"}
 MAX_ART = 48
 CODE_LIFE, CODE_TRIES, CODE_WAIT, CODES_PER_HOUR = 600, 5, 60, 5   # sign-in codes sent to the phone
 MAX_SCREENS = 20
+NO_STORE = {"Cache-Control": "no-store"}
 VERSION = "web-1.0"
 
 _R5 = [i * 255 // 31 for i in range(32)]
@@ -454,6 +455,10 @@ class Board:
             r.raise_for_status()
             return ha_message(await r.json(content_type=None), cfg.get("toggle", []), cfg.get("watch", []))
 
+    async def ha_service(self, service: str, data: dict):
+        async with self.ha_sess.post(self.feeds["ha"]["url"].rstrip("/") + "/api/services/" + service, headers=self.ha_headers, json=data) as r:
+            r.raise_for_status()
+
     async def ha_toggle(self, entity: str):
         """Toggle one Home Assistant entity, but only if it is on the configured list and a safe kind."""
         cfg = self.feeds.get("ha") or {}
@@ -462,9 +467,7 @@ class Board:
             return
         domain = entity.split(".", 1)[0]
         try:
-            async with self.ha_sess.post(cfg["url"].rstrip("/") + f"/api/services/{domain}/toggle", headers=self.ha_headers,
-                                         json={"entity_id": entity}) as r:
-                r.raise_for_status()
+            await self.ha_service(f"{domain}/toggle", {"entity_id": entity})
             await asyncio.sleep(0.6)
             await self.publish(await self.ha_fetch(self.ha_sess, cfg))
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as e:
@@ -510,7 +513,7 @@ class Board:
         https = request.secure or request.headers.get("X-Forwarded-Proto", "").lower() == "https"
         text = (SETUP_PS1.replace("__HOST__", request.host.split(":")[0] if request.host else "")
                 .replace("__TOKEN__", self.token).replace("__TLS__", "true" if https else "false"))
-        return web.Response(text=text, content_type="text/plain", headers={"Cache-Control": "no-store"})
+        return web.Response(text=text, content_type="text/plain", headers=NO_STORE)
 
     async def page(self, request: web.Request):
         v = site_version()
@@ -538,7 +541,7 @@ class Board:
             return web.Response(status=502, text="Home Assistant not answering")
         if not ctype.startswith("image/") or len(body) > 5_000_000:
             return web.Response(status=502, text="bad picture")
-        return web.Response(body=body, content_type=ctype, headers={"Cache-Control": "no-store"})
+        return web.Response(body=body, content_type=ctype, headers=NO_STORE)
 
     async def ring_live(self, request: web.Request):
         """Live view of a doorbell for the doorbell notice: the page posts its WebRTC offer, Home Assistant (camera/webrtc/offer
@@ -602,7 +605,7 @@ class Board:
                 await sess.close()
         log.info("ring live: %s answered", cam)
         asyncio.create_task(keep())
-        return web.json_response({"answer": answer}, headers={"Cache-Control": "no-store"})
+        return web.json_response({"answer": answer}, headers=NO_STORE)
 
     async def tomtom_summary(self, request: web.Request):
         """The Hub's card on the TomTom start page (phone.tomtomenterprises.com): what needs a look plus three numbers,
@@ -664,7 +667,7 @@ class Board:
             raise web.HTTPForbidden(text="forbidden")
 
     async def phone_code(self, request: web.Request):
-        return web.json_response({"on": bool(self.notify())}, headers={"Cache-Control": "no-store"})
+        return web.json_response({"on": bool(self.notify())}, headers=NO_STORE)
 
     async def phone_send(self, request: web.Request):
         self.own_page(request)
@@ -679,10 +682,8 @@ class Board:
         self.sent.append(now)
         code = f"{secrets.randbelow(10 ** 6):06d}"
         try:
-            async with self.ha_sess.post(self.feeds["ha"]["url"].rstrip("/") + "/api/services/notify/" + name, headers=self.ha_headers,
-                                         json={"title": "The Hub", "message": f"Sign-in code: {code}. It works once, for 10 minutes.",
-                                               "data": {"tag": "hub-code"}}) as r:
-                r.raise_for_status()
+            await self.ha_service("notify/" + name, {"title": "The Hub", "message": f"Sign-in code: {code}. It works once, for 10 minutes.",
+                                                     "data": {"tag": "hub-code"}})
         except (aiohttp.ClientError, asyncio.TimeoutError, AttributeError) as e:
             log.warning("sign-in code not sent: %s", type(e).__name__)
             return web.json_response({"error": "The code could not be sent. Home Assistant is not answering."}, status=502)
@@ -698,7 +699,7 @@ class Board:
         except (ValueError, AttributeError):
             return web.json_response({"error": "bad request"}, status=400)
         if self.ok_view(given):         # the page code can have six digits too
-            return web.json_response({"key": given}, headers={"Cache-Control": "no-store"})
+            return web.json_response({"key": given}, headers=NO_STORE)
         code, at, tries = self.code
         if not code or time.time() - at > CODE_LIFE or tries >= CODE_TRIES:
             return web.json_response({"error": "That code has expired. Send a new one."}, status=403)
@@ -713,7 +714,7 @@ class Board:
             self.write_private(self.keys_file, json.dumps(self.keys))
         except OSError as e:
             log.warning("signed-in screens not saved: %s", e)     # good until the next restart
-        return web.json_response({"key": key}, headers={"Cache-Control": "no-store"})
+        return web.json_response({"key": key}, headers=NO_STORE)
 
     @staticmethod
     def write_private(path: pathlib.Path, text: str):
@@ -734,13 +735,13 @@ class Board:
         except (OSError, ValueError):
             s = None
         if not self.controls or not isinstance(s, dict):
-            return web.json_response({"on": False}, headers={"Cache-Control": "no-store"})
+            return web.json_response({"on": False}, headers=NO_STORE)
         return web.json_response({
             "on": True, "busy": s.get("state") == "running" or (self.updates / "request.json").exists(),
             "state": _s(s.get("state"), 10), "message": _s(s.get("message"), 500), "finished": _int(s.get("finished"), 0),
             "installed": _s((s.get("installed") or {}).get("commit"), 10), "waiting_n": _int(s.get("waiting_n"), 0),
             "waiting": [_s(w.get("title"), 200) for w in (s.get("waiting") or [])[:10] if isinstance(w, dict)],
-        }, headers={"Cache-Control": "no-store"})
+        }, headers=NO_STORE)
 
     async def update_ask(self, request: web.Request):
         if not self.controls or not self.ok_view(request.headers.get("X-Hub-Code", "")):
