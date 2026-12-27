@@ -20,7 +20,8 @@ Settings come from the environment:
                        "jarvis": {"url": "...", "token": "..."},
                        "ha": {"url": "http://10.0.0.7:8123", "token": "<long-lived access token>",
                               "toggle": ["light.porch"], "watch": ["binary_sensor.shed_door"],
-                              "thermostats": {"climate.hallway": "Hallway"}}}
+                              "thermostats": {"climate.hallway": "Hallway"},
+                              "names": {"light.porch": "Front porch"}}}
     DESKHUB_CHECKS    hosts to watch, e.g. "Proxmox=10.0.0.5:8006,NAS=10.0.0.9:5001" (shown as Lab status)
     DESKHUB_LAT, DESKHUB_LON, DESKHUB_UNIT   weather place for the page (unit: f or c)
     DESKHUB_KEYS      file for the signed-in screens (default deskhub-keys.json next to the feeds file)
@@ -255,7 +256,8 @@ def clean_feed(kind: str, data: dict) -> dict:
     return {"type": "_" + kind, "items": out}
 
 
-HA_TOGGLE_DOMAINS = {"light", "switch", "fan", "input_boolean"}   # never locks, covers, alarms or buttons
+HA_TOGGLE_DOMAINS = {"light", "switch", "fan", "input_boolean", "valve"}   # never locks, covers, alarms or buttons
+VALVE_CALL = {"open": "valve/open_valve", "close": "valve/close_valve"}   # said outright: a toggle on an old state could turn water on
 
 
 THERMO_MODES = ("heat", "cool", "heat_cool", "off")   # the modes the page offers, when the thermostat has them
@@ -298,7 +300,7 @@ def climate_call(t: dict, cmd: dict) -> tuple | None:
     return None
 
 
-def ha_message(states: list, toggle: list, watch: list, thermostats: dict | None = None) -> dict:
+def ha_message(states: list, toggle: list, watch: list, thermostats: dict | None = None, names: dict | None = None) -> dict:
     """The page's Home card from Home Assistant's /api/states, limited to the configured entities."""
     by_id = {x.get("entity_id"): x for x in states if isinstance(x, dict)}
     items = []
@@ -308,7 +310,7 @@ def ha_message(states: list, toggle: list, watch: list, thermostats: dict | None
             if not x:
                 continue
             attrs = x.get("attributes") or {}
-            items.append({"id": eid, "kind": kind, "name": _s(attrs.get("friendly_name") or eid, 60),
+            items.append({"id": eid, "kind": kind, "name": _s((names or {}).get(eid) or attrs.get("friendly_name") or eid, 60),
                           "state": _s(x.get("state"), 20), "dc": _s(attrs.get("device_class"), 20),
                           "unit": _s(attrs.get("unit_of_measurement"), 8)})
     # Doorbells: every Home Assistant event entity named *_ding (Front Door Ding, Back Door Ding ...). Its state is the time of
@@ -423,7 +425,7 @@ class Board:
                 if not isinstance(cmd, dict):
                     continue
                 if cmd.get("type") == "ha_toggle":
-                    await self.ha_toggle(str(cmd.get("id", "")))
+                    await self.ha_toggle(str(cmd.get("id", "")), str(cmd.get("to", "")))
                 elif cmd.get("type") == "ha_climate":
                     await self.ha_climate(cmd)
                 elif cmd.get("type") in FROM_PAGE and self.companion is not None:
@@ -498,7 +500,8 @@ class Board:
     async def ha_fetch(self, sess, cfg: dict) -> dict:
         async with sess.get(cfg["url"].rstrip("/") + "/api/states", headers=self.ha_headers) as r:
             r.raise_for_status()
-            msg = ha_message(await r.json(content_type=None), cfg.get("toggle", []), cfg.get("watch", []), cfg.get("thermostats"))
+            msg = ha_message(await r.json(content_type=None), cfg.get("toggle", []), cfg.get("watch", []),
+                             cfg.get("thermostats"), cfg.get("names"))
         self.climate = {t["id"]: t for t in msg["climate"]}
         return msg
 
@@ -506,13 +509,15 @@ class Board:
         async with self.ha_sess.post(self.feeds["ha"]["url"].rstrip("/") + "/api/services/" + service, headers=self.ha_headers, json=data) as r:
             r.raise_for_status()
 
-    async def ha_toggle(self, entity: str):
-        """Toggle one Home Assistant entity, but only if it is on the configured list and a safe kind."""
+    async def ha_toggle(self, entity: str, to: str = ""):
+        """Toggle one Home Assistant entity, but only if it is on the configured list and a safe kind. A water valve needs to=open or close."""
         cfg = self.feeds.get("ha") or {}
-        if entity not in cfg.get("toggle", []) or entity.split(".", 1)[0] not in HA_TOGGLE_DOMAINS:
+        domain = entity.split(".", 1)[0]
+        service = VALVE_CALL.get(to) if domain == "valve" else domain + "/toggle"
+        if entity not in cfg.get("toggle", []) or domain not in HA_TOGGLE_DOMAINS or not service:
             log.warning("ha_toggle refused: %r", entity[:60])
             return
-        await self.ha_change(entity.split(".", 1)[0] + "/toggle", {"entity_id": entity})
+        await self.ha_change(service, {"entity_id": entity})
 
     async def ha_climate(self, cmd: dict):
         """Change one configured thermostat's mode, fan or target temperature."""

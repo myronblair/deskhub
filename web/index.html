@@ -550,6 +550,15 @@ function renderTherm() {
       p.note ? h("div", {class: "sm", role: "status", style: "color:var(--warn);margin-top:8px"}, p.note) : null);
   }));
 }
+// A water valve: turning the water on takes a second tap, turning it off does not.
+let valveAsk = "", valveTimer = 0;
+function valveTap(i) {
+  clearTimeout(valveTimer);
+  if (i.state === "closed" && valveAsk !== i.id) { valveAsk = i.id; valveTimer = setTimeout(() => { valveAsk = ""; renderHa(); }, 4000); return renderHa(); }
+  valveAsk = "";
+  send({type: "ha_toggle", id: i.id, to: i.state === "closed" ? "open" : "close"});
+  renderHa();
+}
 function renderHa() {
   const f = S._ha;
   renderTherm();
@@ -561,8 +570,8 @@ function renderHa() {
   if (f.offline) return put("ha", h("div", {class: "sm", style: "color:var(--bad)"}, "Home Assistant not answering"));
   const tg = f.items.filter(i => i.kind === "toggle"), se = f.items.filter(i => i.kind === "sensor");
   show("c-ha", tg.length > 0);
-  put("ha", h("div", {class: "hatiles"}, tg.map(i => h("button", {class: i.state === "on" ? "on" : "", disabled: !controls || i.state === "unavailable" || i.state === "unknown" || null,
-    onclick: () => send({type: "ha_toggle", id: i.id})}, i.name.replace(/ (Floodlight|Lights?|Socket)$/i, ""), h("span", {class: "st"}, i.state === "on" ? "on" : i.state === "off" ? "off" : i.state)))));
+  put("ha", h("div", {class: "hatiles"}, tg.map(i => h("button", {class: i.state === "on" || i.state === "open" ? "on" : "", disabled: !controls || i.state === "unavailable" || i.state === "unknown" || null,
+    onclick: () => i.id.startsWith("valve.") ? valveTap(i) : send({type: "ha_toggle", id: i.id})}, i.name.replace(/ (Floodlight|Lights?|Socket)$/i, ""), h("span", {class: "st"}, valveAsk === i.id ? "Turn water on? Tap again" : i.id.startsWith("valve.") ? ({open: "water on", closed: "off"}[i.state] || i.state) : i.state)))));
   // Sensors: a temperature and a humidity from the same device share one line ("Office  82°F · 39%"); on/off
   // sensors read as words (door Open/Closed, leak Wet/Dry, motion Motion/Clear), red when they need a look.
   const WORDS = {door: ["Open", "Closed"], window: ["Open", "Closed"], garage_door: ["Open", "Closed"], opening: ["Open", "Closed"],

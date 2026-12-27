@@ -35,6 +35,10 @@ check("name from the settings, else Home Assistant's", one["name"] == "Hall" and
 check("schedule mode is not offered", one["modes"] == ["heat", "cool", "heat_cool", "off"])
 check("no thermostats set up", srv.ha_message(STATES, [], [])["climate"] == [])
 
+strip = [{"entity_id": f"switch.strip_{n}", "state": "off", "attributes": {"friendly_name": "Channel 1 Socket"}} for n in ("a", "b")]
+items = srv.ha_message(strip, ["switch.strip_a", "switch.strip_b"], [], None, {"switch.strip_a": "Reading Lamp"})["items"]
+check("a button's name from the settings, else Home Assistant's", [i["name"] for i in items] == ["Reading Lamp", "Channel 1 Socket"])
+
 call = srv.climate_call
 check("target", call(one, {"temp": 71}) == ("climate/set_temperature", {"entity_id": "climate.one", "temperature": 71}))
 for v in (54, 100, "71", None, True, float("nan"), float("inf"), [71]):
@@ -64,6 +68,14 @@ async def board():
         await b.ha_climate({"type": "ha_climate", "id": eid, "temp": 71})
     await b.ha_climate({"type": "ha_climate", "id": ["climate.one"], "temp": 71})
     check("only a listed thermostat is ever called", calls == [("climate/set_temperature", "climate.one")])
+
+    calls.clear()
+    b.feeds = {"ha": {"toggle": ["light.a", "valve.a", "lock.a", "cover.a"]}}
+    for eid, to in (("light.a", ""), ("valve.a", "open"), ("valve.a", "close"), ("valve.a", ""), ("valve.a", "toggle"),
+                    ("valve.b", "open"), ("lock.a", "open"), ("cover.a", "open")):
+        await b.ha_toggle(eid, to)
+    check("lights toggle, valves open or close, nothing else",
+          calls == [("light/toggle", "light.a"), ("valve/open_valve", "valve.a"), ("valve/close_valve", "valve.a")])
 
 asyncio.run(board())
 print(f"{len(bad)} problem(s)" if bad else "OK")
