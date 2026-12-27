@@ -217,6 +217,16 @@ def nas_message(v: dict[str, str]) -> dict:
             "uptime": up // 100 if up is not None else None, "volumes": vols, "disks": disks, "raids": raids}
 
 
+def site_version() -> str:
+    """The installed version, written by the update service next to the program's folder. '' when there is none."""
+    try:
+        with open(HERE.parent.parent / "version.txt", encoding="ascii") as f:
+            v = f.read(20).strip()
+    except (OSError, ValueError):
+        return ""
+    return v if re.fullmatch(r"\d{1,4}\.\d{1,6}", v, re.ASCII) else ""
+
+
 def _s(v, n):
     return str(v if v is not None else "")[:n]
 
@@ -503,7 +513,9 @@ class Board:
         return web.Response(text=text, content_type="text/plain", headers={"Cache-Control": "no-store"})
 
     async def page(self, request: web.Request):
-        return web.FileResponse(HERE / "index.html", headers={"Cache-Control": "no-cache"})
+        v = site_version()
+        text = (HERE / "index.html").read_text(encoding="utf-8").replace("<!--version-->", f'<div id="ver">Version {v}</div>' if v else "", 1)
+        return web.Response(text=text, content_type="text/html", headers={"Cache-Control": "no-cache"})
 
     async def ring_snap(self, request: web.Request):
         """A doorbell's current picture from Home Assistant, for the doorbell notice. ?id=event.front_door_ding gives
