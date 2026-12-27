@@ -568,18 +568,19 @@ $("lform").onsubmit = async e => {
 };
 
 // ---- update button -------------------------------------------------------------
-let updTimer = 0, updAsked = 0;
+let updTimer = 0, updAsked = false, updLast = 0;   // updLast: when the last finished action ended
 async function updPoll() {
   clearTimeout(updTimer);
   let j = {};
-  if (TOKEN) try { const r = await fetch("/update", {headers: {"X-Hub-Code": TOKEN}, cache: "no-store"}); if (r.ok) j = await r.json(); } catch (e) { j = null; }
+  if (TOKEN) try { const r = await fetch("/update", {headers: {"X-Hub-Code": TOKEN}, cache: "no-store"}); if (r.ok) j = await r.json(); else if (r.status >= 500) j = null; } catch (e) { j = null; }   // null: restarting, keep what is shown
   if (j) {
-    if (updAsked && !j.busy && j.finished >= updAsked) {
-      if (updAsked && j.state === "ok" && $("upd").dataset.v && j.installed !== $("upd").dataset.v) return location.reload();   // the new page
-      updAsked = 0;
+    if (updAsked && j.on && !j.busy && j.finished !== updLast) {
+      if (j.state === "ok" && $("upd").dataset.v && j.installed !== $("upd").dataset.v) return location.reload();   // the new page
+      updAsked = false;
     }
+    if (!updAsked) updLast = j.finished;
     show("upd", !!j.on); if (!j.on) show("upd-box", false);
-    const n = j.waiting_n || 0, busy = !!j.busy || !!updAsked;
+    const n = j.waiting_n || 0, busy = !!j.busy || updAsked;
     $("upd").dataset.v = j.installed || "";
     $("upd").textContent = busy ? "Updating…" : n ? (n === 1 ? "1 update" : n + " updates") : "Up to date";
     $("upd").classList.toggle("w", n > 0 && !busy);
@@ -593,7 +594,7 @@ async function updAsk(action) {
   $("upd-go").disabled = $("upd-check").disabled = true;
   const j = await askPage("/update", {action});
   if (!j.ok) { $("upd-msg").textContent = j.error || "That didn't work."; $("upd-go").disabled = $("upd-check").disabled = false; return; }
-  updAsked = Math.floor(Date.now() / 1000) - 120;   // the server's clock can differ a little
+  updAsked = true;
   $("upd-msg").textContent = "Asked. It starts within a minute.";
   clearTimeout(updTimer); updTimer = setTimeout(updPoll, 3000);
 }

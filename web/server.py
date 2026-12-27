@@ -685,6 +685,8 @@ class Board:
             given = str((await request.json()).get("code", ""))
         except (ValueError, AttributeError):
             return web.json_response({"error": "bad request"}, status=400)
+        if self.ok_view(given):         # the page code can have six digits too
+            return web.json_response({"key": given}, headers={"Cache-Control": "no-store"})
         code, at, tries = self.code
         if not code or time.time() - at > CODE_LIFE or tries >= CODE_TRIES:
             return web.json_response({"error": "That code has expired. Send a new one."}, status=403)
