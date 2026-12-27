@@ -77,6 +77,14 @@ body.night{filter:brightness(.4)}
 .hatiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(124px,1fr));gap:8px}
 .hatiles button{padding:14px 8px;font-size:14px;line-height:1.2}
 .hatiles button .st{display:block;font-size:11px;opacity:.7;margin-top:2px}
+.th+.th{margin-top:14px;padding-top:14px;border-top:1px solid var(--line)}
+.th .n{display:flex;justify-content:space-between;gap:8px;align-items:center}
+.th .cur{font-size:44px;font-weight:300;line-height:1.1}
+.th .set{display:flex;align-items:center;gap:10px;margin:8px 0}.th .set .l{width:52px;color:var(--dim);font-size:14px}
+.th .set b{flex:1;text-align:center;font-size:28px;font-weight:400;font-variant-numeric:tabular-nums}.th .set b.wait{color:var(--warn)}
+.th .set button{font-size:24px;line-height:1;padding:12px 0;width:60px}
+.th .opt{display:flex;gap:6px;margin-top:8px}.th .opt button{flex:1;min-width:0;padding:12px 4px;font-size:14px}
+.st.heat{background:#4a2a14;color:var(--warn)}.st.cool{background:#12344a;color:#6cc7ff}
 .hasens>div{display:flex;justify-content:space-between;gap:8px;margin:5px 0;font-size:14px}
 .hasens .open{color:var(--warn)}.hasens .closed{color:var(--ok)}
 #banner{display:none;margin-bottom:12px}
@@ -122,6 +130,7 @@ body.alerting .bn.crit{animation:pulse 2s ease-in-out infinite}@keyframes pulse{
 <div id="alert"></div>
 <section class="card hidden" id="c-ha"><h2>Home</h2><div id="ha"></div></section>
 <div id="grid">
+  <section class="card hidden" id="c-therm"><h2>Thermostats</h2><div id="therm"></div></section>
   <section class="card hidden pc" id="c-ai"><h2>Claude Code</h2><div id="ai"></div></section>
   <section class="card hidden pc" id="c-stats"><h2>PC</h2><div id="stats"></div></section>
   <section class="card hidden pc" id="c-media"><h2>Now playing</h2><div id="media"></div></section>
@@ -481,8 +490,69 @@ function renderBanner() {
   box.replaceChildren(...rows);
 }
 setInterval(renderBanner, 30000);
+// ---- thermostats ---------------------------------------------------------
+// Taps on + and - add up on the screen first and go out as one change when they stop. A change shows in yellow until the
+// thermostat reports it; if that takes too long the real value comes back with a note.
+const TH = {};       // per thermostat: want {temp|lo,hi|mode|fan}, until, timer, note, off (Off tapped once)
+const TH_GAP = 3;    // least distance between the heat and cool targets in Auto
+const TH_WORD = {heat: "Heat", cool: "Cool", heat_cool: "Auto", off: "Off"};
+function thLater(id, ms, fn) { const p = TH[id]; clearTimeout(p.timer); p.timer = setTimeout(fn, ms); }
+function thSend(id) {
+  const p = TH[id];
+  if (!controls || !ws || ws.readyState !== 1) { p.want = null; p.note = "Not connected. Try again."; return renderTherm(); }
+  send({type: "ha_climate", id, ...p.want});
+  p.sent = true;
+  thLater(id, 25000, () => { p.want = null; p.sent = false; p.note = "The thermostat didn't take the change. Try again."; renderTherm(); });
+}
+function thWant(t, want, wait) {
+  const p = TH[t.id];
+  p.want = want; p.sent = false; p.note = ""; p.off = false;
+  renderTherm();
+  thLater(t.id, wait, () => thSend(t.id));
+}
+function thStep(t, key, dir) {
+  const w = TH[t.id].want || {}, fit = v => Math.min(t.max, Math.max(t.min, v));
+  const now = k => w[k] !== undefined ? w[k] : t[k];
+  const v = fit(now(key) + dir * t.step);
+  if (key === "temp") return thWant(t, {temp: v}, 1200);
+  let lo = key === "lo" ? v : now("lo"), hi = key === "hi" ? v : now("hi");
+  if (hi - lo < TH_GAP) { if (key === "lo") hi = fit(lo + TH_GAP); else lo = fit(hi - TH_GAP); }
+  if (hi - lo < TH_GAP) return;   // at the end of the thermostat's range
+  thWant(t, {lo, hi}, 1200);
+}
+function thMode(t, m) {
+  const p = TH[t.id];
+  if (m === "off" && !p.off) {     // turning the heat or air off takes a second tap
+    p.off = true; renderTherm();
+    setTimeout(() => { p.off = false; renderTherm(); }, 4000);
+    return;
+  }
+  thWant(t, {mode: m}, 0);
+}
+function renderTherm() {
+  const f = S._ha, list = f && !f.offline && f.climate || [];
+  show("c-therm", list.length > 0);
+  put("therm", list.map(t => {
+    const p = TH[t.id] = TH[t.id] || {}, dead = t.state === "unavailable" || t.state === "unknown";
+    if (p.sent && p.want && Object.entries(p.want).every(([k, v]) => (k === "mode" ? t.state : t[k]) === v)) { clearTimeout(p.timer); p.want = null; p.sent = false; }
+    const w = p.want || {}, mode = w.mode || t.state, no = !controls || dead || null;
+    const set = (key, label) => h("div", {class: "set"}, h("span", {class: "l"}, label),
+      h("button", {disabled: no, "aria-label": label + " down", onclick: () => thStep(t, key, -1)}, "−"),
+      h("b", {class: w[key] !== undefined ? "wait" : ""}, (w[key] !== undefined ? w[key] : t[key]) + "°"),
+      h("button", {disabled: no, "aria-label": label + " up", onclick: () => thStep(t, key, 1)}, "+"));
+    const act = {heating: ["Heating", "heat"], preheating: ["Heating", "heat"], cooling: ["Cooling", "cool"], fan: ["Fan on", "run"], drying: ["Drying", "cool"], idle: ["Idle", ""]}[t.action];
+    return h("div", {class: "th"},
+      h("div", {class: "n"}, h("span", {}, t.name), dead ? h("span", {class: "st err"}, "Not answering") : act ? h("span", {class: "st " + act[1]}, act[0]) : null),
+      h("div", {class: "n"}, h("span", {class: "cur"}, t.cur === null ? "--" : Math.round(t.cur) + "°"), t.hum === null ? null : h("span", {class: "dim sm"}, Math.round(t.hum) + "% humidity")),
+      dead || t.state === "off" ? null : t.temp !== null ? set("temp", "Set to") : t.lo !== null && t.hi !== null ? [set("lo", "Heat to"), set("hi", "Cool to")] : null,
+      h("div", {class: "opt"}, t.modes.map(m => h("button", {disabled: no, class: mode === m ? "on" : "", onclick: () => mode !== m && thMode(t, m)}, m === "off" && p.off ? "Sure?" : TH_WORD[m]))),
+      t.fans.length > 1 ? h("div", {class: "opt"}, t.fans.map(x => h("button", {disabled: no, class: (w.fan || t.fan) === x ? "on" : "", onclick: () => (w.fan || t.fan) !== x && thWant(t, {fan: x}, 0)}, "Fan " + x.toLowerCase()))) : null,
+      p.note ? h("div", {class: "sm", role: "status", style: "color:var(--warn);margin-top:8px"}, p.note) : null);
+  }));
+}
 function renderHa() {
   const f = S._ha;
+  renderTherm();
   doorbell(f);
   // The buttons fill a full-width section above the other cards, in as many rows as they need; the sensors get a card below.
   show("c-ha", !!f);

@@ -81,8 +81,10 @@ Add an `ha` entry to `/etc/deskhub-feeds.json`. The Hub polls Home Assistant eve
 
     "ha": {"url": "http://HOME-ASSISTANT:8123", "token": "<long-lived access token>",
            "toggle": ["light.porch", "switch.desk_lamp"],
-           "watch": ["binary_sensor.shed_door"]}
+           "watch": ["binary_sensor.shed_door"],
+           "thermostats": {"climate.hallway": "Hallway"}}
 
 - `toggle`: entities with a button, shown in a full-width section at the top of the page, in as many rows as they need. Only `light`, `switch`, `fan` and `input_boolean` can ever be toggled, whatever the list says, so a lock, cover or alarm entity is refused. The server also refuses anything not on this list.
 - `watch`: entities shown in the Home sensors card below as read-only status (open or closed for door sensors).
+- `thermostats`: Home Assistant `climate` entities and the name to show for each. The Thermostats card has the current temperature, + and - for the target, heat, cool, auto and off (off asks twice), and the fan. The server refuses any other thermostat, a mode or fan setting the thermostat does not report, and a temperature outside its own limits.
 - Create the token in Home Assistant under your profile, Security, Long-lived access tokens, and name it "The Hub" so you can revoke it. A Home Assistant token is not limited to the entities listed here; the limit is enforced by The Hub, so keep the token on the server only.

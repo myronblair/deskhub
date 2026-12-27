@@ -19,7 +19,8 @@ Settings come from the environment:
                        "calls": {"url": "...", "token": "..."},
                        "jarvis": {"url": "...", "token": "..."},
                        "ha": {"url": "http://10.0.0.7:8123", "token": "<long-lived access token>",
-                              "toggle": ["light.porch"], "watch": ["binary_sensor.shed_door"]}}
+                              "toggle": ["light.porch"], "watch": ["binary_sensor.shed_door"],
+                              "thermostats": {"climate.hallway": "Hallway"}}}
     DESKHUB_CHECKS    hosts to watch, e.g. "Proxmox=10.0.0.5:8006,NAS=10.0.0.9:5001" (shown as Lab status)
     DESKHUB_LAT, DESKHUB_LON, DESKHUB_UNIT   weather place for the page (unit: f or c)
     DESKHUB_KEYS      file for the signed-in screens (default deskhub-keys.json next to the feeds file)
@@ -257,7 +258,47 @@ def clean_feed(kind: str, data: dict) -> dict:
 HA_TOGGLE_DOMAINS = {"light", "switch", "fan", "input_boolean"}   # never locks, covers, alarms or buttons
 
 
-def ha_message(states: list, toggle: list, watch: list) -> dict:
+THERMO_MODES = ("heat", "cool", "heat_cool", "off")   # the modes the page offers, when the thermostat has them
+
+
+def _num(v):
+    """A real, finite number, or None (true and false are not temperatures)."""
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) and abs(v) < 1000 else None
+
+
+def thermostat(eid: str, name: str, x: dict) -> dict:
+    """What the page needs from one Home Assistant climate entity."""
+    a = x.get("attributes") or {}
+    return {"id": eid, "name": _s(name or a.get("friendly_name") or eid, 40), "state": _s(x.get("state"), 20),
+            "action": _s(a.get("hvac_action"), 20), "cur": _num(a.get("current_temperature")), "hum": _num(a.get("current_humidity")),
+            "temp": _num(a.get("temperature")), "lo": _num(a.get("target_temp_low")), "hi": _num(a.get("target_temp_high")),
+            "min": _num(a.get("min_temp")), "max": _num(a.get("max_temp")), "step": _num(a.get("target_temp_step")) or 1,
+            "modes": [m for m in THERMO_MODES if m in (a.get("hvac_modes") or [])],
+            "fan": _s(a.get("fan_mode"), 20), "fans": [_s(f, 20) for f in (a.get("fan_modes") or [])[:6]]}
+
+
+def climate_call(t: dict, cmd: dict) -> tuple | None:
+    """The one Home Assistant service call a page command means for thermostat t, or None if it is not allowed.
+    Temperatures stay inside the thermostat's own limits; modes and fan settings must be ones it reports."""
+    if t["state"] in ("unavailable", "unknown", ""):
+        return None
+    who = {"entity_id": t["id"]}
+    if "mode" in cmd:
+        return ("climate/set_hvac_mode", {**who, "hvac_mode": cmd["mode"]}) if cmd["mode"] in t["modes"] else None
+    if "fan" in cmd:
+        return ("climate/set_fan_mode", {**who, "fan_mode": cmd["fan"]}) if cmd["fan"] in t["fans"] else None
+
+    def ok(v):
+        return _num(v) is not None and None not in (t["min"], t["max"]) and t["min"] <= v <= t["max"]
+    if "temp" in cmd:   # one target: only while the thermostat has one
+        return ("climate/set_temperature", {**who, "temperature": cmd["temp"]}) if t["temp"] is not None and ok(cmd["temp"]) else None
+    lo, hi = cmd.get("lo"), cmd.get("hi")
+    if None not in (t["lo"], t["hi"]) and ok(lo) and ok(hi) and lo < hi:
+        return "climate/set_temperature", {**who, "target_temp_low": lo, "target_temp_high": hi}
+    return None
+
+
+def ha_message(states: list, toggle: list, watch: list, thermostats: dict | None = None) -> dict:
     """The page's Home card from Home Assistant's /api/states, limited to the configured entities."""
     by_id = {x.get("entity_id"): x for x in states if isinstance(x, dict)}
     items = []
@@ -274,7 +315,8 @@ def ha_message(states: list, toggle: list, watch: list) -> dict:
     # the last press, so the page pops up when it changes.
     rings = [{"id": e, "name": _s(re.sub(r" Ding$", "", (x.get("attributes") or {}).get("friendly_name") or e), 40), "state": _s(x.get("state"), 40)}
              for e, x in by_id.items() if isinstance(e, str) and e.startswith("event.") and e.endswith("_ding")]
-    return {"type": "_ha", "items": items, "rings": rings}
+    climate = [thermostat(e, n, by_id[e]) for e, n in (thermostats or {}).items() if e.startswith("climate.") and e in by_id]
+    return {"type": "_ha", "items": items, "rings": rings, "climate": climate}
 
 
 class Board:
@@ -283,6 +325,7 @@ class Board:
         self.checks = checks or []          # [(name, host, port)]
         self.extra: dict[str, str] = {}      # latest feed messages (lab checks, NAS, doors...)
         self.feeds: dict = {}
+        self.climate: dict[str, dict] = {}   # the configured thermostats as last read
         self.token = token
         self.pin = pin
         self.controls = controls
@@ -381,6 +424,8 @@ class Board:
                     continue
                 if cmd.get("type") == "ha_toggle":
                     await self.ha_toggle(str(cmd.get("id", "")))
+                elif cmd.get("type") == "ha_climate":
+                    await self.ha_climate(cmd)
                 elif cmd.get("type") in FROM_PAGE and self.companion is not None:
                     await self.companion.send_str(json.dumps(cmd, separators=(",", ":")))
         finally:
@@ -453,7 +498,9 @@ class Board:
     async def ha_fetch(self, sess, cfg: dict) -> dict:
         async with sess.get(cfg["url"].rstrip("/") + "/api/states", headers=self.ha_headers) as r:
             r.raise_for_status()
-            return ha_message(await r.json(content_type=None), cfg.get("toggle", []), cfg.get("watch", []))
+            msg = ha_message(await r.json(content_type=None), cfg.get("toggle", []), cfg.get("watch", []), cfg.get("thermostats"))
+        self.climate = {t["id"]: t for t in msg["climate"]}
+        return msg
 
     async def ha_service(self, service: str, data: dict):
         async with self.ha_sess.post(self.feeds["ha"]["url"].rstrip("/") + "/api/services/" + service, headers=self.ha_headers, json=data) as r:
@@ -465,13 +512,25 @@ class Board:
         if entity not in cfg.get("toggle", []) or entity.split(".", 1)[0] not in HA_TOGGLE_DOMAINS:
             log.warning("ha_toggle refused: %r", entity[:60])
             return
-        domain = entity.split(".", 1)[0]
+        await self.ha_change(entity.split(".", 1)[0] + "/toggle", {"entity_id": entity})
+
+    async def ha_climate(self, cmd: dict):
+        """Change one configured thermostat's mode, fan or target temperature."""
+        t = self.climate.get(str(cmd.get("id", "")))
+        call = climate_call(t, cmd) if t else None
+        if not call:
+            log.warning("ha_climate refused: %r", str(cmd)[:120])
+            return
+        await self.ha_change(*call)
+
+    async def ha_change(self, service: str, data: dict):
+        """Call a service, then show the new state without waiting for the next poll."""
         try:
-            await self.ha_service(f"{domain}/toggle", {"entity_id": entity})
+            await self.ha_service(service, data)
             await asyncio.sleep(0.6)
-            await self.publish(await self.ha_fetch(self.ha_sess, cfg))
+            await self.publish(await self.ha_fetch(self.ha_sess, self.feeds["ha"]))
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as e:
-            log.warning("ha toggle failed: %s", e)
+            log.warning("ha %s failed: %s", service, e or type(e).__name__)
 
     async def ha_loop(self, cfg: dict):
         self.ha_headers = {"Authorization": "Bearer " + str(cfg.get("token", ""))}
