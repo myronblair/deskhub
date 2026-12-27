@@ -260,6 +260,8 @@ HA_TOGGLE_DOMAINS = {"light", "switch", "fan", "input_boolean", "valve"}   # nev
 VALVE_CALL = {"open": "valve/open_valve", "close": "valve/close_valve"}   # said outright: a toggle on an old state could turn water on
 
 
+THERMO_NUDGES = (3, 9, 20, 25)   # waits, in seconds, before asking for a fresh reading after a change: some makers' clouds answer
+                                 # with the old values, and Home Assistant would not look again for minutes
 THERMO_MODES = ("heat", "cool", "heat_cool", "off")   # the modes the page offers, when the thermostat has them
 
 
@@ -328,6 +330,7 @@ class Board:
         self.extra: dict[str, str] = {}      # latest feed messages (lab checks, NAS, doors...)
         self.feeds: dict = {}
         self.climate: dict[str, dict] = {}   # the configured thermostats as last read
+        self.nudges: dict[str, asyncio.Task] = {}   # per thermostat: the fresh readings still to ask for after a change
         self.token = token
         self.pin = pin
         self.controls = controls
@@ -505,8 +508,9 @@ class Board:
         self.climate = {t["id"]: t for t in msg["climate"]}
         return msg
 
-    async def ha_service(self, service: str, data: dict):
-        async with self.ha_sess.post(self.feeds["ha"]["url"].rstrip("/") + "/api/services/" + service, headers=self.ha_headers, json=data) as r:
+    async def ha_service(self, service: str, data: dict, timeout: int = 10):
+        async with self.ha_sess.post(self.feeds["ha"]["url"].rstrip("/") + "/api/services/" + service, headers=self.ha_headers, json=data,
+                                     timeout=aiohttp.ClientTimeout(total=timeout)) as r:
             r.raise_for_status()
 
     async def ha_toggle(self, entity: str, to: str = ""):
@@ -526,16 +530,36 @@ class Board:
         if not call:
             log.warning("ha_climate refused: %r", str(cmd)[:120])
             return
-        await self.ha_change(*call)
+        log.info("thermostat: %s %s", call[0], {k: v for k, v in call[1].items() if k != "entity_id"})
+        if old := self.nudges.pop(t["id"], None):
+            old.cancel()
+        if await self.ha_change(*call, timeout=30):
+            self.nudges[t["id"]] = asyncio.create_task(self.ha_nudge(t["id"]))
+        else:
+            await self.broadcast(json.dumps({"type": "_ha_failed", "id": t["id"]}))
 
-    async def ha_change(self, service: str, data: dict):
-        """Call a service, then show the new state without waiting for the next poll."""
+    async def ha_nudge(self, entity: str):
+        """Have Home Assistant read a thermostat again a few times after a change; the normal poll then shows it."""
+        for wait in THERMO_NUDGES:
+            await asyncio.sleep(wait)
+            try:
+                await self.ha_service("homeassistant/update_entity", {"entity_id": entity}, 30)
+            except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+                log.warning("ha fresh reading failed: %s", e or type(e).__name__)
+
+    async def ha_change(self, service: str, data: dict, timeout: int = 10) -> bool:
+        """Call a service, then show the new state without waiting for the next poll. False if Home Assistant did not take it."""
         try:
-            await self.ha_service(service, data)
+            await self.ha_service(service, data, timeout)
+        except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+            log.warning("ha %s failed: %s", service, e or type(e).__name__)
+            return False
+        try:
             await asyncio.sleep(0.6)
             await self.publish(await self.ha_fetch(self.ha_sess, self.feeds["ha"]))
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as e:
-            log.warning("ha %s failed: %s", service, e or type(e).__name__)
+            log.warning("ha feed: %s", e or type(e).__name__)
+        return True
 
     async def ha_loop(self, cfg: dict):
         self.ha_headers = {"Authorization": "Bearer " + str(cfg.get("token", ""))}

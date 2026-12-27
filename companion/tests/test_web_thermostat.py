@@ -61,13 +61,29 @@ async def board():
     b.feeds = {"ha": {}}
     b.climate = {t["id"]: t for t in msg["climate"]}
 
-    async def change(service, data):
+    async def change(service, data, timeout=10):
         calls.append((service, data["entity_id"]))
+        return took
+    took, said = True, []
+
+    async def service(name, data, timeout=10):
+        calls.append((name, data["entity_id"]))
+
+    async def broadcast(text):
+        said.append(text)
+    b.ha_service, b.broadcast, srv.THERMO_NUDGES = service, broadcast, (0, 0)
     b.ha_change = change
     for eid in ("climate.one", "climate.other", "lock.door", ""):
         await b.ha_climate({"type": "ha_climate", "id": eid, "temp": 71})
     await b.ha_climate({"type": "ha_climate", "id": ["climate.one"], "temp": 71})
     check("only a listed thermostat is ever called", calls == [("climate/set_temperature", "climate.one")])
+
+    await asyncio.gather(*b.nudges.values())
+    check("a change is followed by fresh readings", calls[1:] == [("homeassistant/update_entity", "climate.one")] * 2 and not said)
+    calls.clear()
+    took = False
+    await b.ha_climate({"type": "ha_climate", "id": "climate.one", "temp": 71})
+    check("a refused change is reported and not followed up", len(calls) == 1 and not b.nudges and said == ['{"type": "_ha_failed", "id": "climate.one"}'])
 
     calls.clear()
     b.feeds = {"ha": {"toggle": ["light.a", "valve.a", "lock.a", "cover.a"]}}

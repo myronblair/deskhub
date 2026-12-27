@@ -502,7 +502,14 @@ function thSend(id) {
   if (!controls || !ws || ws.readyState !== 1) { p.want = null; p.note = "Not connected. Try again."; return renderTherm(); }
   send({type: "ha_climate", id, ...p.want});
   p.sent = true;
-  thLater(id, 25000, () => { p.want = null; p.sent = false; p.note = "The thermostat didn't take the change. Try again."; renderTherm(); });
+  renderTherm();
+  thLater(id, 90000, () => thFailed(id));   // the maker's cloud can take a minute to report a change
+}
+function thFailed(id) {
+  const p = TH[id];
+  if (!p || !p.sent) return;
+  clearTimeout(p.timer);
+  p.want = null; p.sent = false; p.note = "The thermostat didn't take the change. Try again."; renderTherm();
 }
 function thWant(t, want, wait) {
   const p = TH[t.id];
@@ -547,7 +554,7 @@ function renderTherm() {
       dead || t.state === "off" ? null : t.temp !== null ? set("temp", "Set to") : t.lo !== null && t.hi !== null ? [set("lo", "Heat to"), set("hi", "Cool to")] : null,
       h("div", {class: "opt"}, t.modes.map(m => h("button", {disabled: no, class: mode === m ? "on" : "", onclick: () => mode !== m && thMode(t, m)}, m === "off" && p.off ? "Sure?" : TH_WORD[m]))),
       t.fans.length > 1 ? h("div", {class: "opt"}, t.fans.map(x => h("button", {disabled: no, class: (w.fan || t.fan) === x ? "on" : "", onclick: () => (w.fan || t.fan) !== x && thWant(t, {fan: x}, 0)}, "Fan " + x.toLowerCase()))) : null,
-      p.note ? h("div", {class: "sm", role: "status", style: "color:var(--warn);margin-top:8px"}, p.note) : null);
+      p.note || p.sent ? h("div", {class: "sm", role: "status", style: "color:var(--warn);margin-top:8px"}, p.note || "Sending to the thermostat…") : null);
   }));
 }
 // A water valve: turning the water on takes a second tap, turning it off does not.
@@ -604,7 +611,7 @@ function renderStatus() {
   document.body.classList.toggle("stale", !companion || !!(S.pc_power && S.pc_power.asleep));
 }
 const RENDER = {ai: renderAi, claude: renderAi, stats: renderStats, media: renderMedia, events: renderEvents, printer: renderPrinters,
-  steam: renderSteam, net: renderNet, ai_accounts: renderAi, github: renderGh, _checks: renderLab, _ha: renderHa, _nas: renderNas, _doors: renderDoors, _calls: renderCalls, _jarvis: renderJarvis, tiles: () => { renderTiles(); }, tile_state: renderTiles, alert: renderAlert, pc_power: renderStatus};
+  steam: renderSteam, net: renderNet, ai_accounts: renderAi, github: renderGh, _checks: renderLab, _ha: renderHa, _ha_failed: () => thFailed(S._ha_failed.id), _nas: renderNas, _doors: renderDoors, _calls: renderCalls, _jarvis: renderJarvis, tiles: () => { renderTiles(); }, tile_state: renderTiles, alert: renderAlert, pc_power: renderStatus};
 function renderAll() { renderAi(); renderStats(); renderMedia(); renderEvents(); renderPrinters(); renderSteam(); renderNet(); renderTiles(); renderAlert(); renderGh(); renderLab(); renderHa(); renderNas(); renderDoors(); renderCalls(); renderJarvis(); renderStatus(); renderBanner(); }
 
 // ---- connection --------------------------------------------------------------
