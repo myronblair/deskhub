@@ -22,16 +22,23 @@ Settings come from the environment:
                               "toggle": ["light.porch"], "watch": ["binary_sensor.shed_door"]}}
     DESKHUB_CHECKS    hosts to watch, e.g. "Proxmox=10.0.0.5:8006,NAS=10.0.0.9:5001" (shown as Lab status)
     DESKHUB_LAT, DESKHUB_LON, DESKHUB_UNIT   weather place for the page (unit: f or c)
+    DESKHUB_KEYS      file for the signed-in screens (default deskhub-keys.json next to the feeds file)
+    DESKHUB_UPDATES   folder where an update service leaves status.json and takes request.json (default: updates next to
+                      the feeds file). The page shows its Update button only when that status is there.
+
+"notify": "mobile_app_<phone>" in the "ha" feed lets the lock screen send a sign-in code to that phone.
 """
 import array
 import asyncio
 import base64
+import hashlib
 import hmac
 import json
 import logging
 import os
 import pathlib
 import re
+import secrets
 import struct
 import sys
 import time
@@ -44,6 +51,8 @@ log = logging.getLogger("deskhub-web")
 HERE = pathlib.Path(__file__).resolve().parent
 FROM_PAGE = {"media", "speedtest", "steam_launch", "shortcut", "alert_action"}
 MAX_ART = 48
+CODE_LIFE, CODE_TRIES, CODE_WAIT, CODES_PER_HOUR = 600, 5, 60, 5   # sign-in codes sent to the phone
+MAX_SCREENS = 20
 VERSION = "web-1.0"
 
 _R5 = [i * 255 // 31 for i in range(32)]
@@ -271,12 +280,18 @@ class Board:
         self.art: dict[str, str] = {}
         self.viewers: set[web.WebSocketResponse] = set()
         self.companion: web.WebSocketResponse | None = None
+        self.keys_file = pathlib.Path("deskhub-keys.json")
+        self.updates = pathlib.Path("updates")
+        self.keys: dict[str, int] = {}      # sha256 of a screen's key -> when it signed in
+        self.code = ("", 0.0, 0)            # code sent to the phone, when, wrong tries
+        self.sent: list[float] = []
 
     def ok(self, given: str) -> bool:
         return hmac.compare_digest(given.encode(), self.token.encode())
 
     def ok_view(self, given: str) -> bool:
-        return self.ok(given) or bool(self.pin and hmac.compare_digest(given.encode(), self.pin.encode()))
+        return (self.ok(given) or bool(self.pin and hmac.compare_digest(given.encode(), self.pin.encode()))
+                or hashlib.sha256(given.encode()).hexdigest() in self.keys)
 
     def status(self) -> str:
         return json.dumps({"type": "_status", "companion": self.companion is not None,
@@ -624,6 +639,112 @@ class Board:
             "Access-Control-Allow-Origin": "https://phone.tomtomenterprises.com",
             "Access-Control-Allow-Credentials": "true"})
 
+    # ---- sign-in with a code sent to the phone ----
+    def notify(self) -> str:
+        ha = self.feeds.get("ha") or {}
+        name = str(ha.get("notify", ""))
+        return name if ha.get("url") and re.fullmatch(r"mobile_app_[a-z0-9_]+", name) else ""
+
+    @staticmethod
+    def own_page(request: web.Request):
+        """Only this page's own script can send this header; a form or picture on another site can't."""
+        if request.headers.get("X-Hub") != "1":
+            raise web.HTTPForbidden(text="forbidden")
+
+    async def phone_code(self, request: web.Request):
+        return web.json_response({"on": bool(self.notify())}, headers={"Cache-Control": "no-store"})
+
+    async def phone_send(self, request: web.Request):
+        self.own_page(request)
+        name, now = self.notify(), time.time()
+        if not name:
+            return web.json_response({"error": "No phone is set up for codes."}, status=404)
+        self.sent = [t for t in self.sent if t > now - 3600]
+        if self.sent and now - self.sent[-1] < CODE_WAIT:
+            return web.json_response({"error": "A code was just sent. Wait a minute before asking for another."}, status=429)
+        if len(self.sent) >= CODES_PER_HOUR:
+            return web.json_response({"error": "Too many codes were sent. Try again in an hour."}, status=429)
+        self.sent.append(now)
+        code = f"{secrets.randbelow(10 ** 6):06d}"
+        try:
+            async with self.ha_sess.post(self.feeds["ha"]["url"].rstrip("/") + "/api/services/notify/" + name, headers=self.ha_headers,
+                                         json={"title": "The Hub", "message": f"Sign-in code: {code}. It works once, for 10 minutes.",
+                                               "data": {"tag": "hub-code"}}) as r:
+                r.raise_for_status()
+        except (aiohttp.ClientError, asyncio.TimeoutError, AttributeError) as e:
+            log.warning("sign-in code not sent: %s", type(e).__name__)
+            return web.json_response({"error": "The code could not be sent. Home Assistant is not answering."}, status=502)
+        self.code = (code, now, 0)
+        log.info("sign-in code sent to the phone")
+        return web.json_response({"ok": True})
+
+    async def phone_login(self, request: web.Request):
+        """The code from the phone for this screen's own key, which stays good until it is removed from the keys file."""
+        self.own_page(request)
+        try:
+            given = str((await request.json()).get("code", ""))
+        except (ValueError, AttributeError):
+            return web.json_response({"error": "bad request"}, status=400)
+        code, at, tries = self.code
+        if not code or time.time() - at > CODE_LIFE or tries >= CODE_TRIES:
+            return web.json_response({"error": "That code has expired. Send a new one."}, status=403)
+        if not hmac.compare_digest(given.encode(), code.encode()):
+            self.code = (code, at, tries + 1)
+            return web.json_response({"error": "That code didn't work. Try again."}, status=403)
+        self.code = ("", 0.0, 0)
+        key = secrets.token_urlsafe(32)
+        self.keys[hashlib.sha256(key.encode()).hexdigest()] = int(time.time())
+        self.keys = dict(sorted(self.keys.items(), key=lambda k: k[1])[-MAX_SCREENS:])
+        try:
+            self.write_private(self.keys_file, json.dumps(self.keys))
+        except OSError as e:
+            log.warning("signed-in screens not saved: %s", e)     # good until the next restart
+        return web.json_response({"key": key}, headers={"Cache-Control": "no-store"})
+
+    @staticmethod
+    def write_private(path: pathlib.Path, text: str):
+        tmp = path.with_name(f".{path.name}.{secrets.token_hex(4)}")
+        try:
+            with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as f:
+                f.write(text)
+            os.replace(tmp, path)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+    # ---- updates: an update service on the server does the work ----
+    async def update_status(self, request: web.Request):
+        if not self.ok_view(request.headers.get("X-Hub-Code", "")):
+            raise web.HTTPForbidden(text="forbidden")
+        try:
+            s = json.loads((self.updates / "status.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            s = None
+        if not self.controls or not isinstance(s, dict):
+            return web.json_response({"on": False}, headers={"Cache-Control": "no-store"})
+        return web.json_response({
+            "on": True, "busy": s.get("state") == "running" or (self.updates / "request.json").exists(),
+            "state": _s(s.get("state"), 10), "message": _s(s.get("message"), 500), "finished": _int(s.get("finished"), 0),
+            "installed": _s((s.get("installed") or {}).get("commit"), 10), "waiting_n": _int(s.get("waiting_n"), 0),
+            "waiting": [_s(w.get("title"), 200) for w in (s.get("waiting") or [])[:10] if isinstance(w, dict)],
+        }, headers={"Cache-Control": "no-store"})
+
+    async def update_ask(self, request: web.Request):
+        if not self.controls or not self.ok_view(request.headers.get("X-Hub-Code", "")):
+            raise web.HTTPForbidden(text="forbidden")
+        try:
+            action = (await request.json()).get("action")
+        except (ValueError, AttributeError):
+            action = None
+        if action not in ("check", "update"):
+            return web.json_response({"error": "bad request"}, status=400)
+        if (self.updates / "request.json").exists():
+            return web.json_response({"error": "Something was already asked for. Wait until it is finished."}, status=409)
+        try:
+            self.write_private(self.updates / "request.json", json.dumps({"action": action, "by": "The Hub screen", "at": int(time.time())}))
+        except OSError:
+            return web.json_response({"error": "The update service is not set up here."}, status=503)
+        return web.json_response({"ok": True})
+
     async def health(self, request: web.Request):
         return web.json_response({"ok": True, "companion": self.companion is not None,
                                   "viewers": len(self.viewers)})
@@ -659,6 +780,12 @@ def main():
             board.feeds = json.loads(feeds_path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as e:
             sys.exit(f"{feeds_path}: {e}")
+    board.keys_file = pathlib.Path(os.environ.get("DESKHUB_KEYS") or feeds_path.with_name("deskhub-keys.json"))
+    board.updates = pathlib.Path(os.environ.get("DESKHUB_UPDATES") or feeds_path.with_name("updates"))
+    try:
+        board.keys = {str(k): int(v) for k, v in json.loads(board.keys_file.read_text(encoding="utf-8")).items()}
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
     app = web.Application()
     app.on_startup.append(board.start_checks)
     app.on_cleanup.append(board.stop_checks)
@@ -666,10 +793,12 @@ def main():
                     web.get("/view", board.viewer_ws), web.get("/healthz", board.health),
                     web.get("/tomtom-summary", board.tomtom_summary), web.get("/ring-snap", board.ring_snap), web.post("/ring-live", board.ring_live),
                     web.get("/setup.ps1", board.setup_script),
+                    web.get("/phone-code", board.phone_code), web.post("/phone-code", board.phone_send), web.post("/phone-login", board.phone_login),
+                    web.get("/update", board.update_status), web.post("/update", board.update_ask),
                     # the arcade's games (static, no secrets; the page loads it before its own script)
                     web.get("/games.js", lambda r: web.FileResponse(HERE / "games.js", headers={"Cache-Control": "no-cache"}))])
     web.run_app(app, host=os.environ.get("DESKHUB_BIND", "0.0.0.0"),
-                port=int(os.environ.get("DESKHUB_PORT", "80")), print=None)
+                port=int(os.environ.get("DESKHUB_PORT", "80")), print=None, access_log=None)   # its lines would hold the sign-in keys
 
 
 if __name__ == "__main__":
