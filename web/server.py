@@ -18,6 +18,8 @@ Settings come from the environment:
                        "doors": {"url": "http://...", "token": "..."},
                        "calls": {"url": "...", "token": "..."},
                        "jarvis": {"url": "...", "token": "..."},
+                       "traffic": {"url": "...", "token": "...", "link": "https://stats.example.com/"},
+                       "visitors": {"url": "...", "token": "..."},
                        "ha": {"url": "http://10.0.0.7:8123", "token": "<long-lived access token>",
                               "toggle": ["light.porch"], "watch": ["binary_sensor.shed_door"],
                               "thermostats": {"climate.hallway": "Hallway"},
@@ -33,6 +35,7 @@ Settings come from the environment:
 import array
 import asyncio
 import base64
+import datetime
 import hashlib
 import hmac
 import json
@@ -44,6 +47,7 @@ import secrets
 import struct
 import sys
 import time
+import unicodedata
 import zlib
 
 import aiohttp
@@ -254,6 +258,65 @@ def clean_feed(kind: str, data: dict) -> dict:
             out.append({"t": t, "level": lv, "title": _s(r.get("title"), 90), "detail": _s(r.get("detail"), 160),
                         "resolved": bool(r.get("resolved"))})
     return {"type": "_" + kind, "items": out}
+
+
+def _plain(v, n: int) -> str:
+    """One line of text a stranger may have written (page titles, places): no control or direction characters, cut to n."""
+    t = "".join(" " if c.isspace() else c for c in _s(v, 1000) if c.isspace() or unicodedata.category(c)[0] != "C")
+    t = " ".join(t.split())
+    return t if len(t) <= n else t[:n - 3].rstrip() + "..."
+
+
+def _age(v, now: float) -> int | None:
+    """Seconds since a time given as an epoch number or an ISO date."""
+    if isinstance(v, str):
+        try:
+            d = datetime.datetime.fromisoformat(v)
+            v = (d if d.tzinfo else d.replace(tzinfo=datetime.timezone.utc)).timestamp()
+        except (ValueError, OverflowError):
+            return None
+    if not isinstance(v, (int, float)) or isinstance(v, bool) or not 0 < v < 1e11:
+        return None
+    return max(0, int(now - v))
+
+
+def _rows(v, n: int) -> list:
+    return [r for r in v if isinstance(r, dict)][:n] if isinstance(v, list) else []
+
+
+def _count(v) -> int:
+    return max(0, int(v)) if isinstance(v, (int, float)) and not isinstance(v, bool) and abs(v) < 1e12 else 0
+
+
+def web_link(v) -> str:
+    v = _s(v, 300)
+    return v if re.fullmatch(r"https?://[^\s\"'<>]+", v) else ""
+
+
+def traffic_message(d: dict, link: str = "") -> dict:
+    """The page's Website traffic card: today's figures as the statistics server words them, and the sites that are down."""
+    return {"type": "_traffic", "link": web_link(link) or web_link(d.get("link")),
+            "numbers": [{"label": _plain(x.get("label"), 24), "value": _plain(x.get("value"), 14)} for x in _rows(d.get("numbers"), 3)],
+            "down": [_plain(x.get("name"), 40) for x in _rows(d.get("sites"), 200) if x.get("up") is False][:20]}
+
+
+def visitors_message(d: dict, now: float | None = None) -> dict:
+    """The page's Live visitors card: online now for each site and who is looking at what. Only these fields are kept."""
+    now = time.time() if now is None else now
+    if not isinstance(d.get("sites"), list) or not isinstance(d.get("visitors"), list):
+        raise ValueError("not a visitors list")
+    raw = _rows(d.get("sites"), 100)
+    names = {str(s.get("id")): _plain(s.get("name"), 40) or "Site" for s in raw}
+    people = []
+    for v in _rows(d.get("visitors"), 60):
+        place = ", ".join(p for p in (_plain(v.get(k), 40) for k in ("city", "region", "country")) if p)
+        people.append({"site": names.get(str(v.get("site")), "Site"), "page": _plain(v.get("title"), 80) or _plain(v.get("page"), 80) or "/",
+                       "place": place or "Unknown", "device": v.get("device") if v.get("device") in ("phone", "tablet", "computer") else "",
+                       "secs": _age(v.get("since"), now)})
+    return {"type": "_visitors", "online": _count(d.get("online")), "today": sum(_count(s.get("today")) for s in raw),
+            "views": sum(_count(s.get("views_today")) for s in raw),
+            "sites": [{"name": names[str(s.get("id"))], "online": _count(s.get("online"))} for s in raw],
+            "people": people, "more": _count(d.get("more"))}
 
 
 HA_TOGGLE_DOMAINS = {"light", "switch", "fan", "input_boolean", "valve"}   # never locks, covers, alarms or buttons
@@ -488,17 +551,25 @@ class Board:
 
     async def http_feed_loop(self, kind: str, cfg: dict):
         headers = {"Authorization": "Bearer " + str(cfg.get("token", ""))}
+        if cfg.get("host"):   # a server reached by its address that answers only to its name
+            headers["Host"] = str(cfg["host"])
         timeout = aiohttp.ClientTimeout(total=10)
         async with aiohttp.ClientSession(timeout=timeout) as sess:
             while True:
+                ok = True
                 try:
                     async with sess.get(str(cfg["url"]), headers=headers) as r:
                         r.raise_for_status()
-                        await self.publish(clean_feed(kind, await r.json(content_type=None)))
+                        data = await r.json(content_type=None)
+                    if not isinstance(data, dict):
+                        raise ValueError("not a JSON object")
+                    await self.publish(traffic_message(data, cfg.get("link", "")) if kind == "traffic" else
+                                       visitors_message(data) if kind == "visitors" else clean_feed(kind, data))
                 except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, KeyError) as e:
                     log.warning("%s feed: %s", kind, e)
-                    await self.publish({"type": "_" + kind, "offline": True})
-                await asyncio.sleep(10)
+                    ok = False
+                    await self.publish({"type": "_" + kind, "offline": True, **({"link": web_link(cfg.get("link"))} if kind == "traffic" else {})})
+                await asyncio.sleep({"visitors": 5, "traffic": 60}.get(kind, 10) if ok else 10)
 
     async def ha_fetch(self, sess, cfg: dict) -> dict:
         async with sess.get(cfg["url"].rstrip("/") + "/api/states", headers=self.ha_headers) as r:
@@ -583,7 +654,7 @@ class Board:
             tasks.append(asyncio.create_task(self.nas_loop(self.feeds["nas"])))
         if self.feeds.get("ha"):
             tasks.append(asyncio.create_task(self.ha_loop(self.feeds["ha"])))
-        for kind in ("doors", "calls", "jarvis"):
+        for kind in ("doors", "calls", "jarvis", "traffic", "visitors"):
             if self.feeds.get(kind):
                 tasks.append(asyncio.create_task(self.http_feed_loop(kind, self.feeds[kind])))
         app["feed_tasks"] = tasks

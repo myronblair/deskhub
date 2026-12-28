@@ -61,7 +61,7 @@ On a Windows PC, run this in PowerShell (use your server's address and page code
 
 The script comes from the server, so the token never has to be copied by hand. Anyone with the page code can fetch it, so keep the server on a trusted network.
 
-## Read-only data feeds (NAS, doors, calls, alerts)
+## Read-only data feeds (NAS, doors, calls, alerts, website traffic)
 
 Put a JSON file at `/etc/deskhub-feeds.json` (or set `DESKHUB_FEEDS`) and restart the service. Each entry turns on one card:
 
@@ -69,11 +69,14 @@ Put a JSON file at `/etc/deskhub-feeds.json` (or set `DESKHUB_FEEDS`) and restar
       "nas":    {"host": "10.0.0.9", "conf_dir": "/etc/deskhub-snmp"},
       "doors":  {"url": "http://door-server/hub-feed", "token": "..."},
       "calls":  {"url": "http://pbx/hub-feed", "token": "..."},
-      "jarvis": {"url": "http://jarvis/hub-feed", "token": "..."}
+      "jarvis": {"url": "http://jarvis/hub-feed", "token": "..."},
+      "traffic":  {"url": "http://stats-server/summary", "token": "...", "host": "stats.example.com", "link": "https://stats.example.com/"},
+      "visitors": {"url": "http://stats-server/api/live?limit=60", "token": "...", "host": "stats.example.com"}
     }
 
 - **NAS** (Synology): read with SNMP, which only reads. Install `snmp` on the server, enable SNMPv3 on the NAS, and put the user in `conf_dir/snmp.conf` (`defVersion 3`, `defSecurityLevel authPriv`, `defSecurityName`, `defAuthType SHA`, `defAuthPassphrase`, `defPrivType AES`, `defPrivPassphrase`).
 - **doors, calls, jarvis** (examples in `feeds/`): the server fetches the URL every 10 seconds with `Authorization: Bearer <token>`. The reply is JSON: `{"events": [{"t": epoch, "door", "who", "result": "granted|denied"}]}`, `{"calls": [{"t", "dir": "in|out|missed", "from", "to", "name", "secs"}]}` or `{"alerts": [{"t", "level": "info|warn|crit", "title", "detail", "resolved"}]}`. Only these fields are kept, trimmed to length.
+- **traffic, visitors** (website statistics): use a read-only key as `token`; it stays on the server. `host` is optional, for a server reached by its address that answers only to its name. `traffic` (every minute) shows `{"numbers": [{"label", "value"}], "sites": [{"name", "up"}]}`, with the sites that are down in red and `link` below. `visitors` (every 5 seconds) shows `{"online", "sites": [{"id", "name", "online", "today", "views_today"}], "visitors": [{"site", "page", "title", "city", "region", "country", "device": "phone|tablet|computer", "since"}], "more"}`. Titles and places come from strangers: they are shown as plain text and cut.
 
 ## Home Assistant (lights and switches)
 

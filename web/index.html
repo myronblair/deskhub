@@ -64,6 +64,11 @@ body.night{filter:brightness(.4)}
 .gh i.l1{background:#0e4b3f}.gh i.l2{background:#12806a}.gh i.l3{background:#1fb896}.gh i.l4{background:#2bd9b4}
 .fc{display:flex;gap:10px;overflow:hidden;margin-top:8px}.fc>div{flex:1;text-align:center;font-size:13px;min-width:44px}
 .fc b{display:block;font-weight:500;font-size:15px}
+.vnum{display:flex;gap:18px;flex-wrap:wrap}.vnum b{display:block;font-size:30px;line-height:1.15;font-weight:600}
+.vsites{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:2px 16px;margin:8px 0 10px;font-size:15px}
+.vsites>div{display:flex;justify-content:space-between;gap:8px;color:var(--dim)}.vsites>div.on{color:var(--text)}.vsites>div.on b{color:var(--ok)}
+.vsites span,.vis .b>div{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.vis{font-size:16px}.vis .b{min-width:0}.feed.vis .s{white-space:nowrap;text-align:right;background:none;padding:0;font-size:13px}
 .lab{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px}
 .lab>div{display:flex;align-items:center;gap:8px;font-size:14px}
 .lab i{width:10px;height:10px;border-radius:50%;background:var(--ok);flex:none}.lab i.dn{background:var(--bad)}
@@ -147,6 +152,8 @@ body.alerting .bn.crit{animation:pulse 2s ease-in-out infinite}@keyframes pulse{
   <section class="card hidden" id="c-doors"><h2>Door access</h2><div id="doors"></div></section>
   <section class="card hidden" id="c-calls"><h2>Phone calls</h2><div id="calls"></div></section>
   <section class="card hidden" id="c-jarvis"><h2>JARVIS</h2><div id="jarvis"></div></section>
+  <section class="card hidden" id="c-traffic"><h2>Website traffic</h2><div id="traffic"></div></section>
+  <section class="card hidden" id="c-visitors"><h2>Live visitors</h2><div id="visitors"></div></section>
   <section class="card hidden" id="c-lab"><h2>Lab status</h2><div id="lab" class="lab"></div></section>
   <section class="card hidden pc" id="c-tiles"><h2>Shortcuts</h2><div id="tiles" class="tiles"></div></section>
 </div>
@@ -455,6 +462,34 @@ function renderJarvis() {
     h("div", {class: "b"}, h("div", {}, a.title), a.detail ? h("div", {class: "dim sm"}, a.detail) : null),
     h("span", {class: "s " + (a.level === "crit" ? "bad" : a.level === "warn" ? "warn" : "")}, a.resolved ? "resolved" : a.level)), "No alerts");
 }
+// ---- website traffic and live visitors ----
+function renderTraffic() {
+  const t = S._traffic;
+  if (!t) return show("c-traffic", false);
+  show("c-traffic", true);
+  const link = t.link ? h("div", {class: "sm", style: "margin-top:8px"}, h("a", {href: t.link, target: "_blank", rel: "noopener", style: "color:var(--acc)"}, "Open the statistics")) : null;
+  if (t.offline) return put("traffic", h("div", {class: "sm", style: "color:var(--bad)"}, "The website statistics are not answering"), link);
+  put("traffic", h("div", {class: "vnum"}, t.numbers.map(n => h("div", {}, h("b", {}, n.value), h("span", {class: "dim sm"}, n.label)))),
+    t.down.length ? h("div", {style: "color:var(--bad);margin-top:8px"}, (t.down.length === 1 ? "1 site down: " : t.down.length + " sites down: ") + t.down.slice(0, 4).join(", ") + (t.down.length > 4 ? " ..." : "")) :
+      h("div", {class: "dim sm", style: "margin-top:8px"}, "No site down"), link);
+}
+const stay = s => s === null ? "" : s < 60 ? s + " s" : s < 3600 ? Math.floor(s / 60) + " min" : Math.floor(s / 3600) + " h " + Math.floor(s % 3600 / 60) + " min";
+function renderVisitors() {
+  const v = S._visitors, most = 10;
+  if (!v) return show("c-visitors", false);
+  show("c-visitors", true);
+  if (v.offline) return put("visitors", h("div", {class: "sm", style: "color:var(--bad)"}, "The website statistics are not answering"));
+  const out = [h("div", {class: "vnum"}, h("div", {}, h("b", {}, v.online), h("span", {class: "dim sm"}, "online now")),
+    h("div", {}, h("b", {}, v.today), h("span", {class: "dim sm"}, "visitors today")), h("div", {}, h("b", {}, v.views), h("span", {class: "dim sm"}, "views today"))),
+    h("div", {class: "vsites"}, v.sites.map(s => h("div", {class: s.online ? "on" : ""}, h("span", {}, s.name), h("b", {}, s.online))))];
+  if (!v.people.length) out.push(h("div", {class: "dim"}, "Nobody on the sites right now"));
+  for (const p of v.people.slice(0, most)) out.push(h("div", {class: "feed vis"},
+    h("div", {class: "b"}, h("div", {}, p.site + ": " + p.page), h("div", {class: "dim sm"}, p.place)),
+    h("div", {class: "s dim sm"}, h("div", {}, stay(p.secs)), h("div", {}, p.device))));
+  const more = Math.max(0, v.people.length - most) + v.more;
+  if (more) out.push(h("div", {class: "dim sm", style: "margin-top:6px"}, "and " + more + " more"));
+  put("visitors", out);
+}
 // ---- alert banner: what needs attention without anyone looking at a card ----
 const DISMISSED = (() => { try { return new Set(JSON.parse(localStorage.getItem("hub-dismissed") || "[]")); } catch (e) { return new Set(); } })();
 function alertItems() {
@@ -611,8 +646,8 @@ function renderStatus() {
   document.body.classList.toggle("stale", !companion || !!(S.pc_power && S.pc_power.asleep));
 }
 const RENDER = {ai: renderAi, claude: renderAi, stats: renderStats, media: renderMedia, events: renderEvents, printer: renderPrinters,
-  steam: renderSteam, net: renderNet, ai_accounts: renderAi, github: renderGh, _checks: renderLab, _ha: renderHa, _ha_failed: () => thFailed(S._ha_failed.id), _nas: renderNas, _doors: renderDoors, _calls: renderCalls, _jarvis: renderJarvis, tiles: () => { renderTiles(); }, tile_state: renderTiles, alert: renderAlert, pc_power: renderStatus};
-function renderAll() { renderAi(); renderStats(); renderMedia(); renderEvents(); renderPrinters(); renderSteam(); renderNet(); renderTiles(); renderAlert(); renderGh(); renderLab(); renderHa(); renderNas(); renderDoors(); renderCalls(); renderJarvis(); renderStatus(); renderBanner(); }
+  steam: renderSteam, net: renderNet, ai_accounts: renderAi, github: renderGh, _checks: renderLab, _ha: renderHa, _ha_failed: () => thFailed(S._ha_failed.id), _nas: renderNas, _doors: renderDoors, _calls: renderCalls, _jarvis: renderJarvis, _traffic: renderTraffic, _visitors: renderVisitors, tiles: () => { renderTiles(); }, tile_state: renderTiles, alert: renderAlert, pc_power: renderStatus};
+function renderAll() { renderAi(); renderStats(); renderMedia(); renderEvents(); renderPrinters(); renderSteam(); renderNet(); renderTiles(); renderAlert(); renderGh(); renderLab(); renderHa(); renderNas(); renderDoors(); renderCalls(); renderJarvis(); renderTraffic(); renderVisitors(); renderStatus(); renderBanner(); }
 
 // ---- connection --------------------------------------------------------------
 let opened = false;
